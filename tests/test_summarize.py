@@ -77,7 +77,8 @@ def test_cli_summarize_representative_payload(
     assert exit_code == 0
     assert captured.err == ""
     assert captured.out == (
-        "Hosts found: 1\n\nHost 1: 192.0.2.10\nOpen ports: 2\n"
+        "Hosts found: 1\n\nHost 1: 192.0.2.10\n"
+        "MAC addresses: 08:00:27:AA:BB:CC\nOpen ports: 2\n"
         "  22/tcp: ssh (OpenSSH 9.2p1)\n  80/tcp: http\n\n"
         "Note: These are observed Nmap service data, not confirmed vulnerabilities.\n"
     )
@@ -160,7 +161,7 @@ def test_cli_summarize_markdown_format(tmp_path: Path, capsys: pytest.CaptureFix
     assert exit_code == 0
     assert captured.err == ""
     assert "# RECONMIND Summary" in captured.out
-    assert "| 22/tcp: ssh |" in captured.out
+    assert "| 22 | tcp | ssh | - |" in captured.out
 
 
 def test_cli_summarize_json_format_is_valid_json(
@@ -175,6 +176,97 @@ def test_cli_summarize_json_format_is_valid_json(
     report = json.loads(captured.out)
     assert report["hosts_found"] == 2
     assert report["hosts"][0]["open_ports"] == ["22/tcp: ssh", "80/tcp: http"]
+
+
+def test_cli_summarize_includes_host_and_scan_metadata(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    input_path = tmp_path / "scan.json"
+    input_path.write_text(
+        json.dumps(
+            {
+                "scan": {
+                    "scanner": "nmap",
+                    "start": "1735785600",
+                    "runstats": {"hosts_total": "1"},
+                },
+                "source": {
+                    "type": "nmap_xml",
+                    "imported_at": "2025-01-02T10:00:00+00:00",
+                    "evidence": {"root_tag": "nmaprun", "host_count": 1},
+                },
+                "hosts": [
+                    {
+                        "addresses": [
+                            {"address": "192.0.2.10", "type": "ipv4"},
+                            {
+                                "address": "08:00:27:AA:BB:CC",
+                                "type": "mac",
+                                "vendor": "VirtualBox",
+                            },
+                        ],
+                        "hostnames": [{"name": "example.test", "type": "PTR"}],
+                        "ports": [
+                            {
+                                "port": 443,
+                                "protocol": "tcp",
+                                "state": "open",
+                                "service": {
+                                    "name": "https",
+                                    "product": "nginx",
+                                    "version": "1.24.0",
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    exit_code = main(
+        [
+            "--log-level",
+            "ERROR",
+            "summarize",
+            "--input",
+            str(input_path),
+            "--host",
+            "EXAMPLE.TEST",
+            "--format",
+            "json",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert exit_code == 0
+    assert captured.err == ""
+    assert report["scan_metadata"] == {
+        "source_type": "nmap_xml",
+        "evidence_root_tag": "nmaprun",
+        "evidence_host_count": "1",
+        "scanner": "nmap",
+        "start": "1735785600",
+        "hosts_total": "1",
+        "imported_at": "2025-01-02T10:00:00+00:00",
+    }
+    host = report["hosts"][0]
+    assert host["addresses"] == ["192.0.2.10"]
+    assert host["hostnames"] == ["example.test"]
+    assert host["mac_addresses"] == [
+        {"address": "08:00:27:AA:BB:CC", "vendor": "VirtualBox"}
+    ]
+    assert host["open_services"] == [
+        {
+            "port": 443,
+            "protocol": "tcp",
+            "service": "https",
+            "product": "nginx",
+            "version": "1.24.0",
+        }
+    ]
 
 
 def test_cli_summarize_writes_output_and_creates_parent_directory(

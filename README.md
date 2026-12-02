@@ -202,10 +202,10 @@ Use `--format json` for machine-readable output. The report includes the importe
 The imported scan JSON preserves observed data and includes:
 
 - Scan metadata (`scanner`, `args`, timing, runstats)
-- Hosts and addresses
+- Hosts, addresses, hostnames, and MAC addresses (including vendor when available)
 - Ports and protocols
 - Service names/products/versions when present
-- Source/evidence metadata showing where the artifact came from
+- Import timestamp and source/evidence metadata when available
 
 Analysis JSON adds deterministic findings and their supporting service observations. Review-ledger JSON stores decisions separately from the imported evidence.
 

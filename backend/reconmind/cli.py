@@ -89,8 +89,8 @@ def _build_parser() -> argparse.ArgumentParser:
         "--host",
         action="append",
         dest="hosts",
-        metavar="ADDRESS",
-        help="Include only hosts matching this address; may be repeated",
+        metavar="HOST",
+        help="Include only hosts matching this address or hostname; may be repeated",
     )
     summarize_parser.add_argument(
         "--port",

@@ -19,13 +19,31 @@ class SummaryOutputError(SummaryError):
 
 
 @dataclass(frozen=True)
+class MacAddressSummary:
+    address: str
+    vendor: str | None = None
+
+
+@dataclass(frozen=True)
+class ServiceSummary:
+    port: int | None
+    protocol: str
+    service_name: str
+    product: str | None = None
+    version: str | None = None
+
+
+@dataclass(frozen=True)
 class HostSummary:
     addresses: list[str]
-    open_ports: list[str]
+    hostnames: list[str]
+    mac_addresses: list[MacAddressSummary]
+    open_services: list[ServiceSummary]
 
 
 @dataclass(frozen=True)
 class SummaryResult:
+    scan_metadata: dict[str, str]
     hosts: list[HostSummary]
 
 
@@ -45,9 +63,39 @@ def _read_json(input_path: Path) -> dict:
         raise SummaryInputError(f"Invalid JSON in {input_path}: {exc}") from exc
 
 
-def _matches_any(value: str, filters: Iterable[str] | None) -> bool:
-    values = list(filters or [])
-    return not values or value in values
+def _extract_scan_metadata(payload: dict) -> dict[str, str]:
+    scan = payload.get("scan")
+    scan = scan if isinstance(scan, dict) else {}
+    source = payload.get("source")
+    source = source if isinstance(source, dict) else {}
+    evidence = source.get("evidence")
+    evidence = evidence if isinstance(evidence, dict) else {}
+    runstats = scan.get("runstats")
+    runstats = runstats if isinstance(runstats, dict) else {}
+
+    metadata = {
+        "source_type": source.get("type"),
+        "evidence_root_tag": evidence.get("root_tag"),
+        "evidence_host_count": evidence.get("host_count"),
+        "scanner": scan.get("scanner"),
+        "args": scan.get("args"),
+        "start": scan.get("start"),
+        "start_human": scan.get("start_human"),
+        "version": scan.get("version"),
+        "xml_output_version": scan.get("xml_output_version"),
+        "finished_time": runstats.get("finished_time"),
+        "summary": runstats.get("summary"),
+        "exit": runstats.get("exit"),
+        "hosts_up": runstats.get("hosts_up"),
+        "hosts_down": runstats.get("hosts_down"),
+        "hosts_total": runstats.get("hosts_total"),
+        "imported_at": source.get("imported_at"),
+    }
+    return {
+        key: str(value)
+        for key, value in metadata.items()
+        if isinstance(value, (str, int, float)) and str(value).strip()
+    }
 
 
 def _service_name(port: dict) -> str:
@@ -58,14 +106,23 @@ def _service_name(port: dict) -> str:
 
 
 def _host_matches(host: dict, host_filters: Iterable[str] | None) -> bool:
-    if not host_filters:
+    wanted = {value.casefold() for value in host_filters or []}
+    if not wanted:
         return True
+
     addresses = {
-        address.get("address")
+        address.get("address").casefold()
         for address in host.get("addresses", [])
-        if isinstance(address, dict) and isinstance(address.get("address"), str)
+        if isinstance(address, dict)
+        and address.get("type") != "mac"
+        and isinstance(address.get("address"), str)
     }
-    return bool(addresses.intersection(host_filters))
+    hostnames = {
+        hostname.get("name").casefold()
+        for hostname in host.get("hostnames", [])
+        if isinstance(hostname, dict) and isinstance(hostname.get("name"), str)
+    }
+    return bool(wanted.intersection(addresses | hostnames))
 
 
 def _port_matches(
@@ -76,10 +133,15 @@ def _port_matches(
     if port_filters and port.get("port") not in port_filters:
         return False
     if service_filters:
-        wanted = {service.lower() for service in service_filters}
-        if _service_name(port).lower() not in wanted:
+        wanted = {service.casefold() for service in service_filters}
+        if _service_name(port).casefold() not in wanted:
             return False
     return True
+
+
+def _service_detail(service: ServiceSummary) -> str:
+    details = [value for value in [service.product, service.version] if value]
+    return f" ({' '.join(details)})" if details else ""
 
 
 def build_summary(
@@ -98,14 +160,34 @@ def build_summary(
         if not isinstance(host, dict) or not _host_matches(host, host_filters):
             continue
 
-        addresses = [
-            address.get("address")
-            for address in host.get("addresses", [])
-            if isinstance(address, dict)
-            and address.get("type") != "mac"
-            and isinstance(address.get("address"), str)
-            and address.get("address")
-        ]
+        addresses: list[str] = []
+        mac_addresses: list[MacAddressSummary] = []
+        for address in host.get("addresses", []):
+            if not isinstance(address, dict):
+                continue
+            raw_address = address.get("address")
+            if not isinstance(raw_address, str) or not raw_address:
+                continue
+            if address.get("type") == "mac":
+                vendor = address.get("vendor")
+                mac_addresses.append(
+                    MacAddressSummary(
+                        address=raw_address,
+                        vendor=vendor if isinstance(vendor, str) and vendor else None,
+                    )
+                )
+            else:
+                addresses.append(raw_address)
+
+        hostnames = sorted(
+            {
+                hostname["name"]
+                for hostname in host.get("hostnames", [])
+                if isinstance(hostname, dict)
+                and isinstance(hostname.get("name"), str)
+                and hostname["name"]
+            }
+        )
 
         open_ports_payload = [
             port
@@ -125,58 +207,122 @@ def build_summary(
             )
         )
 
-        open_ports: list[str] = []
+        open_services: list[ServiceSummary] = []
         for port in open_ports_payload:
             port_number = port.get("port")
-            protocol = port.get("protocol", "unknown")
-            service_name = _service_name(port)
+            protocol = port.get("protocol")
             service = port.get("service")
-            details = []
-            if isinstance(service, dict):
-                if isinstance(service.get("product"), str) and service.get("product"):
-                    details.append(service["product"])
-                if isinstance(service.get("version"), str) and service.get("version"):
-                    details.append(service["version"])
-            suffix = f" ({' '.join(details)})" if details else ""
-            open_ports.append(f"{port_number}/{protocol}: {service_name}{suffix}")
+            open_services.append(
+                ServiceSummary(
+                    port=port_number if isinstance(port_number, int) else None,
+                    protocol=protocol if isinstance(protocol, str) else "unknown",
+                    service_name=_service_name(port),
+                    product=(
+                        service.get("product")
+                        if isinstance(service, dict)
+                        and isinstance(service.get("product"), str)
+                        and service.get("product")
+                        else None
+                    ),
+                    version=(
+                        service.get("version")
+                        if isinstance(service, dict)
+                        and isinstance(service.get("version"), str)
+                        and service.get("version")
+                        else None
+                    ),
+                )
+            )
 
-        hosts.append(HostSummary(addresses=addresses, open_ports=open_ports))
+        hosts.append(
+            HostSummary(
+                addresses=addresses,
+                hostnames=hostnames,
+                mac_addresses=mac_addresses,
+                open_services=open_services,
+            )
+        )
 
-    return SummaryResult(hosts=hosts)
+    return SummaryResult(scan_metadata=_extract_scan_metadata(payload), hosts=hosts)
 
 
 def _format_summary_text(result: SummaryResult) -> str:
     lines = [f"Hosts found: {len(result.hosts)}"]
+    if result.scan_metadata:
+        lines.extend(["", "Scan metadata:"])
+        lines.extend(
+            f"  {key}: {result.scan_metadata[key]}" for key in sorted(result.scan_metadata)
+        )
+
     for index, host in enumerate(result.hosts, start=1):
         lines.append("")
         lines.append(f"Host {index}: {', '.join(host.addresses) or 'unknown'}")
-        lines.append(f"Open ports: {len(host.open_ports)}")
-        lines.extend(f"  {port_entry}" for port_entry in host.open_ports)
+        if host.hostnames:
+            lines.append(f"Hostnames: {', '.join(host.hostnames)}")
+        if host.mac_addresses:
+            mac_addresses = ", ".join(
+                f"{entry.address} ({entry.vendor})" if entry.vendor else entry.address
+                for entry in host.mac_addresses
+            )
+            lines.append(f"MAC addresses: {mac_addresses}")
+        lines.append(f"Open ports: {len(host.open_services)}")
+        lines.extend(
+            f"  {entry.port if entry.port is not None else 'unknown'}/{entry.protocol}: "
+            f"{entry.service_name}{_service_detail(entry)}"
+            for entry in host.open_services
+        )
     lines.append("")
     lines.append("Note: These are observed Nmap service data, not confirmed vulnerabilities.")
     return "\n".join(lines)
 
 
+def _markdown_cell(value: str) -> str:
+    return value.replace("|", r"\|").replace("\n", " ")
+
+
 def _format_summary_markdown(result: SummaryResult) -> str:
     lines = ["# RECONMIND Summary", "", f"## Hosts found: {len(result.hosts)}"]
-    for index, host in enumerate(result.hosts, start=1):
+    if result.scan_metadata:
+        lines.extend(["", "## Scan metadata"])
         lines.extend(
-            [
-                "",
-                f"### Host {index}: {', '.join(host.addresses) or 'unknown'}",
-                "",
-                f"**Open ports:** {len(host.open_ports)}",
-            ]
+            f"- **{_markdown_cell(key)}**: {_markdown_cell(value)}"
+            for key, value in sorted(result.scan_metadata.items())
         )
-        if host.open_ports:
-            lines.extend(["", "| Service observation |", "| --- |"])
-            lines.extend(f"| {port_entry} |" for port_entry in host.open_ports)
+
+    for index, host in enumerate(result.hosts, start=1):
+        lines.extend(["", f"### Host {index}: {', '.join(host.addresses) or 'unknown'}"])
+        if host.hostnames:
+            lines.append(f"- Hostnames: {', '.join(host.hostnames)}")
+        if host.mac_addresses:
+            mac_addresses = ", ".join(
+                f"{entry.address} ({entry.vendor})" if entry.vendor else entry.address
+                for entry in host.mac_addresses
+            )
+            lines.append(f"- MAC addresses: {mac_addresses}")
+        lines.append(f"- Open ports: {len(host.open_services)}")
+        if host.open_services:
+            lines.extend(
+                [
+                    "",
+                    "| Port | Protocol | Service | Product/Version |",
+                    "| --- | --- | --- | --- |",
+                ]
+            )
+            for entry in host.open_services:
+                detail = " ".join(
+                    value for value in [entry.product, entry.version] if value
+                ) or "-"
+                port = entry.port if entry.port is not None else "unknown"
+                lines.append(
+                    f"| {port} | {_markdown_cell(entry.protocol)} | "
+                    f"{_markdown_cell(entry.service_name)} | {_markdown_cell(detail)} |"
+                )
         else:
-            lines.extend(["", "_No open ports observed._"])
+            lines.extend(["", "_No matching open services._"])
     lines.extend(
         [
             "",
-            "**Note:** These are observed Nmap service data, not confirmed vulnerabilities.",
+            "Note: These are observed Nmap service data, not confirmed vulnerabilities.",
         ]
     )
     return "\n".join(lines)
@@ -185,11 +331,34 @@ def _format_summary_markdown(result: SummaryResult) -> str:
 def _format_summary_json(result: SummaryResult) -> str:
     payload = {
         "hosts_found": len(result.hosts),
+        "scan_metadata": result.scan_metadata,
         "hosts": [
             {
                 "index": index,
                 "addresses": host.addresses,
-                "open_ports": host.open_ports,
+                "hostnames": host.hostnames,
+                "mac_addresses": [
+                    {
+                        "address": mac.address,
+                        **({"vendor": mac.vendor} if mac.vendor else {}),
+                    }
+                    for mac in host.mac_addresses
+                ],
+                "open_ports": [
+                    f"{service.port if service.port is not None else 'unknown'}/"
+                    f"{service.protocol}: {service.service_name}{_service_detail(service)}"
+                    for service in host.open_services
+                ],
+                "open_services": [
+                    {
+                        "port": service.port,
+                        "protocol": service.protocol,
+                        "service": service.service_name,
+                        **({"product": service.product} if service.product else {}),
+                        **({"version": service.version} if service.version else {}),
+                    }
+                    for service in host.open_services
+                ],
             }
             for index, host in enumerate(result.hosts, start=1)
         ],
@@ -213,6 +382,8 @@ def write_summary_output(report: str, output_path: Path) -> None:
     """Write a report, creating parent directories when necessary."""
     parent = output_path.parent
     try:
+        if parent.exists() and not parent.is_dir():
+            raise SummaryOutputError(f"Output directory path is not a directory: {parent}")
         parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         raise SummaryOutputError(f"Failed to create output directory '{parent}': {exc}") from exc
