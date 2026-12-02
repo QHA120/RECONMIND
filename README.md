@@ -8,6 +8,7 @@ RECONMIND is a defensive security research project designed to analyze structure
 
 Phase 0 environment audit and initial Phase 1 lab validation are complete.
 Phase 2 provides CLI Nmap XML ingestion; Phase 3 adds deterministic analysis, an observation graph, passive artifact checks, human review records, local storage, and evidence reports.
+The local dashboard displays imported JSON in the browser without uploading the artifact.
 
 Validated:
 
@@ -21,7 +22,6 @@ Validated:
 
 Not included in this branch:
 
-- Web dashboard (tracked separately)
 - AI provider adapters or external calls
 - Active validation (the tool does not run scans or network probes)
 
@@ -98,6 +98,16 @@ python -m reconmind summarize \
 Without `--output`, the selected report is written to standard output. Output files create missing parent directories automatically. Logs are kept separate from report content, so JSON and Markdown reports can be redirected or saved safely.
 
 This summary is deterministic observed Nmap service data and is not a confirmed vulnerability assessment.
+
+### Local browser dashboard
+
+Start the read-only dashboard on the local machine:
+
+```bash
+python -m http.server 8000 --bind 127.0.0.1 --directory web
+```
+
+Open `http://127.0.0.1:8000`, then choose either imported scan JSON or a RECONMIND summary JSON report. The artifact is read in the browser and is not uploaded. Use the host, port, and service filters to narrow the displayed observations. The built-in HTTP server is for local development only; do not expose it to an untrusted network.
 
 ### Deterministic surface analysis
 
@@ -209,7 +219,7 @@ Use RECONMIND only against localhost, the private VirtualBox lab, or systems for
 2. CLI MVP and safe Nmap XML ingestion
 3. Deterministic attack-surface analysis (read-only rules available)
 4. Attack-surface graph (observed relationships available)
-5. Web dashboard (separate draft work)
+5. Web dashboard (local read-only viewer available)
 6. Provider-neutral AI analysis abstraction (available; no adapters or external calls)
 7. Human review records (decision ledger available)
 8. Passive artifact validation (available; no active probes)
