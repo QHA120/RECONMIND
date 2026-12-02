@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101815">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>RECONMIND | Local Scan Dashboard</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="dashboard.css">
+    <script src="dashboard.js" defer></script>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="./" aria-label="RECONMIND dashboard home">
+        <span class="brand-mark" aria-hidden="true">R</span>
+        <span>RECONMIND</span>
+      </a>
+      <span class="local-badge"><span aria-hidden="true"></span> LOCAL VIEWER</span>
+    </header>
+
+    <main class="page-shell">
+      <section class="intro" aria-labelledby="page-title">
+        <p class="eyebrow">AUTHORIZED RECONNAISSANCE / READ-ONLY</p>
+        <h1 id="page-title">See your <span>attack surface.</span></h1>
+        <p class="intro-copy">
+          Review imported Nmap observations without running scans or sending artifacts anywhere.
+          Choose an imported scan JSON file or a RECONMIND summary report to begin.
+        </p>
+
+        <div class="upload-panel">
+          <label class="upload-button" for="scan-file">
+            <span class="upload-icon" aria-hidden="true">+</span>
+            Choose JSON artifact
+          </label>
+          <input id="scan-file" type="file" accept=".json,application/json">
+          <div class="upload-copy">
+            <strong id="file-name">No artifact selected</strong>
+            <span>Files are read in this browser and are not uploaded.</span>
+          </div>
+          <p id="load-status" class="load-status" role="status" aria-live="polite">
+            Waiting for a JSON artifact.
+          </p>
+        </div>
+      </section>
+
+      <section id="dashboard" class="dashboard" aria-labelledby="dashboard-title" hidden>
+        <div class="section-title">
+          <div>
+            <p class="eyebrow">SCAN OVERVIEW</p>
+            <h2 id="dashboard-title">Observed services</h2>
+          </div>
+          <span id="artifact-name" class="artifact-name"></span>
+        </div>
+
+        <section class="metadata-panel" aria-labelledby="metadata-title">
+          <h3 id="metadata-title">Scan metadata</h3>
+          <dl id="metadata-list" class="metadata-list"></dl>
+        </section>
+
+        <div class="metric-grid" aria-label="Scan totals">
+          <article class="metric-card">
+            <span class="metric-label">Hosts in artifact</span>
+            <strong id="host-total">0</strong>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Hosts shown</span>
+            <strong id="host-visible">0</strong>
+          </article>
+          <article class="metric-card">
+            <span class="metric-label">Services shown</span>
+            <strong id="service-total">0</strong>
+          </article>
+        </div>
+
+        <section class="results" aria-labelledby="results-title">
+          <div class="results-heading">
+            <div>
+              <p class="eyebrow">FILTERS</p>
+              <h2 id="results-title">Host inventory</h2>
+            </div>
+            <button id="clear-filters" class="text-button" type="button">Clear filters</button>
+          </div>
+
+          <div class="filter-grid">
+            <label>
+              Host
+              <input id="host-filter" type="search" placeholder="Address or hostname">
+            </label>
+            <label>
+              Port
+              <input id="port-filter" type="number" min="1" max="65535" placeholder="Any port">
+            </label>
+            <label>
+              Service
+              <input id="service-filter" type="search" placeholder="Name, e.g. ssh">
+            </label>
+          </div>
+          <p id="filter-status" class="filter-status" aria-live="polite"></p>
+          <div id="host-list" class="host-list"></div>
+        </section>
+      </section>
+
+      <section id="empty-state" class="empty-state" aria-labelledby="empty-title">
+        <div class="empty-icon" aria-hidden="true">01</div>
+        <div>
+          <h2 id="empty-title">Start with an authorized scan artifact</h2>
+          <p>
+            The dashboard only displays recorded service observations. It does not scan targets,
+            test vulnerabilities, or make network requests for your data.
+          </p>
+        </div>
+      </section>
+
+      <p class="safety-note">
+        Observed Nmap service data is not a confirmed vulnerability assessment. Use artifacts
+        collected only from systems you are authorized to assess.
+      </p>
+    </main>
+  </body>
+</html>
