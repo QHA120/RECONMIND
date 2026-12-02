@@ -7,6 +7,7 @@ __pycache__/
 data/processed/
 
 data/raw/
+data/*.sqlite3
 
 # Generated local reports
 reports/
