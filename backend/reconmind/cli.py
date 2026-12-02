@@ -6,12 +6,20 @@ import sys
 from pathlib import Path
 
 from reconmind.nmap_import import NmapImportError, parse_nmap_xml, write_import_json
+from reconmind.passive_validation import (
+    format_validation_json,
+    format_validation_markdown,
+    validate_imported_artifact,
+)
+from reconmind.review import record_finding_review
 from reconmind.summarize import (
     SummaryError,
     build_summary,
     format_summary,
     write_summary_output,
 )
+from reconmind.surface_analysis import analyze_surface, format_surface_analysis
+from reconmind.surface_graph import format_surface_graph, graph_from_scan
 
 LOGGER = logging.getLogger("reconmind")
 
@@ -87,6 +95,60 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Include only hosts with this service name; may be repeated",
     )
 
+    analyze_parser = subparsers.add_parser(
+        "analyze", help="Analyze imported Nmap observations without network activity"
+    )
+    analyze_parser.add_argument("--input", required=True, help="Path to imported scan JSON")
+    analyze_parser.add_argument(
+        "--format",
+        choices=["json", "markdown"],
+        default="markdown",
+        help="Report format (default: markdown)",
+    )
+    analyze_parser.add_argument(
+        "--output",
+        help="Optional report output path; defaults to stdout",
+    )
+
+    graph_parser = subparsers.add_parser(
+        "graph", help="Build a read-only graph from imported Nmap observations"
+    )
+    graph_parser.add_argument("--input", required=True, help="Path to imported scan JSON")
+    graph_parser.add_argument(
+        "--output",
+        help="Optional graph JSON output path; defaults to stdout",
+    )
+
+    validate_parser = subparsers.add_parser(
+        "validate", help="Validate imported artifact data without contacting hosts"
+    )
+    validate_parser.add_argument("--input", required=True, help="Path to imported scan JSON")
+    validate_parser.add_argument(
+        "--format",
+        choices=["json", "markdown"],
+        default="markdown",
+        help="Report format (default: markdown)",
+    )
+    validate_parser.add_argument(
+        "--output",
+        help="Optional validation report output path; defaults to stdout",
+    )
+
+    review_parser = subparsers.add_parser(
+        "review", help="Record a human decision about a finding; no action is authorized"
+    )
+    review_parser.add_argument("--analysis", required=True, help="Path to analyze JSON report")
+    review_parser.add_argument("--ledger", required=True, help="Path to review ledger JSON")
+    review_parser.add_argument("--finding", required=True, help="Finding ID from analysis report")
+    review_parser.add_argument(
+        "--decision",
+        required=True,
+        choices=["acknowledged", "dismissed", "needs_review"],
+        help="Human review outcome",
+    )
+    review_parser.add_argument("--reviewer", required=True, help="Reviewer name or identifier")
+    review_parser.add_argument("--rationale", required=True, help="Reason for the review decision")
+
     return parser
 
 
@@ -131,6 +193,82 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Error: {exc}", file=sys.stderr)
             return 2
         LOGGER.info("summarize_completed input=%s", input_path)
+        return 0
+
+    if args.command == "analyze":
+        input_path = Path(args.input)
+        LOGGER.info("surface_analysis_started input=%s", input_path)
+        try:
+            result = analyze_surface(input_path)
+            report = format_surface_analysis(result, args.format)
+            if args.output:
+                write_summary_output(report, Path(args.output))
+            else:
+                print(report)
+        except SummaryError as exc:
+            LOGGER.error("surface_analysis_failed error=%s", exc)
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        LOGGER.info("surface_analysis_completed input=%s", input_path)
+        return 0
+
+    if args.command == "graph":
+        input_path = Path(args.input)
+        LOGGER.info("surface_graph_started input=%s", input_path)
+        try:
+            graph = graph_from_scan(input_path)
+            report = format_surface_graph(graph)
+            if args.output:
+                write_summary_output(report, Path(args.output))
+            else:
+                print(report)
+        except SummaryError as exc:
+            LOGGER.error("surface_graph_failed error=%s", exc)
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        LOGGER.info("surface_graph_completed input=%s", input_path)
+        return 0
+
+    if args.command == "validate":
+        input_path = Path(args.input)
+        LOGGER.info("passive_validation_started input=%s", input_path)
+        try:
+            result = validate_imported_artifact(input_path)
+            report = (
+                format_validation_json(result)
+                if args.format == "json"
+                else format_validation_markdown(result)
+            )
+            if args.output:
+                write_summary_output(report, Path(args.output))
+            else:
+                print(report)
+        except SummaryError as exc:
+            LOGGER.error("passive_validation_failed error=%s", exc)
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        LOGGER.info("passive_validation_completed input=%s status=%s", input_path, result.status)
+        return 1 if result.status == "error" else 0
+
+    if args.command == "review":
+        analysis_path = Path(args.analysis)
+        ledger_path = Path(args.ledger)
+        LOGGER.info("finding_review_started finding=%s", args.finding)
+        try:
+            review = record_finding_review(
+                analysis_path,
+                ledger_path,
+                args.finding,
+                args.decision,
+                args.reviewer,
+                args.rationale,
+            )
+        except SummaryError as exc:
+            LOGGER.error("finding_review_failed error=%s", exc)
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        print(f"Recorded {review['decision']} review for {review['finding_id']}.")
+        LOGGER.info("finding_review_completed finding=%s", args.finding)
         return 0
 
     parser.print_help()

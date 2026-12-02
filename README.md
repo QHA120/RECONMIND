@@ -7,7 +7,7 @@ RECONMIND is a defensive security research project designed to analyze structure
 ## Current status
 
 Phase 0 environment audit and initial Phase 1 lab validation are complete.
-Phase 2 now includes a minimal CLI MVP for Nmap XML ingestion.
+Phase 2 provides CLI Nmap XML ingestion; Phase 3 adds deterministic analysis, an observation graph, passive artifact checks, and human review records.
 
 Validated:
 
@@ -22,11 +22,10 @@ Validated:
 Not yet implemented:
 
 - Database
-- Dashboard
 - AI provider integration
-- Automated report generation
+- Active validation (the tool does not run scans or network probes)
 
-## Phase 2 CLI MVP (Nmap XML import)
+## CLI and read-only analysis
 
 ### Safety and authorization warning
 
@@ -39,6 +38,13 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
+```
+
+Run tests and lint:
+
+```bash
+python -m pytest -q
+python -m ruff check .
 ```
 
 ### Import command
@@ -93,15 +99,73 @@ Without `--output`, the selected report is written to standard output. Output fi
 
 This summary is deterministic observed Nmap service data and is not a confirmed vulnerability assessment.
 
-### Expected JSON content
+### Deterministic surface analysis
 
-The output JSON preserves observed data and includes:
+Review rule-based observations from imported JSON without contacting any target:
+
+```bash
+python -m reconmind analyze \
+  --input data/processed/metasploitable.json \
+  --format markdown \
+  --output reports/surface-analysis.md
+```
+
+Use `--format json` for machine-readable findings. Rules currently call out observed FTP/Telnet, remote administration, and HTTP service labels. Every finding includes the host, port, protocol, and service evidence that triggered the rule. These are review prompts based only on imported service labels—not vulnerability findings or claims that a service is reachable or misconfigured. No network activity is performed.
+
+Build a machine-readable relationship graph from the same imported artifact:
+
+```bash
+python -m reconmind graph \
+  --input data/processed/metasploitable.json \
+  --output reports/surface-graph.json
+```
+
+The graph links host nodes to observed address and service-endpoint nodes. Its stable identifiers and edges describe evidence in the artifact; they do not represent attack paths or verified reachability.
+
+### Passive artifact validation
+
+Check imported data structure and completeness without contacting the scanned hosts:
+
+```bash
+python -m reconmind validate \
+  --input data/processed/metasploitable.json \
+  --format markdown
+```
+
+Validation reports distinguish errors, warnings, and passing checks. The command exits nonzero when an invalid open-port record is found. Reports describe the local artifact only; they do not confirm that an observed service is reachable or safe.
+
+### Human review records
+
+Generate a JSON analysis report, then record a human decision for one of its finding IDs:
+
+```bash
+python -m reconmind analyze \
+  --input data/processed/metasploitable.json \
+  --format json \
+  --output reports/surface-analysis.json
+
+python -m reconmind review \
+  --analysis reports/surface-analysis.json \
+  --ledger reports/reviews.json \
+  --finding FINDING_ID \
+  --decision acknowledged \
+  --reviewer analyst \
+  --rationale "Reviewed within the authorized lab scope."
+```
+
+Review records are append-only and linked to the exact analysis file by SHA-256. Decisions are documentation only: they do not trigger, authorize, or configure network actions.
+
+### Imported JSON content
+
+The imported scan JSON preserves observed data and includes:
 
 - Scan metadata (`scanner`, `args`, timing, runstats)
 - Hosts and addresses
 - Ports and protocols
 - Service names/products/versions when present
 - Source/evidence metadata showing where the artifact came from
+
+Analysis JSON adds deterministic findings and their supporting service observations. Review-ledger JSON stores decisions separately from the imported evidence.
 
 ## Safety boundary
 
@@ -111,11 +175,11 @@ Use RECONMIND only against localhost, the private VirtualBox lab, or systems for
 
 1. Environment and lab validation
 2. CLI MVP and safe Nmap XML ingestion
-3. Deterministic attack-surface analysis
-4. Attack-surface graph
+3. Deterministic attack-surface analysis (read-only rules available)
+4. Attack-surface graph (observed relationships available)
 5. Web dashboard
 6. AI analysis abstraction
-7. Human approval workflow
-8. Safe validation modules
+7. Human review records (decision ledger available)
+8. Passive artifact validation (available; no active probes)
 9. Evidence and reporting
 10. Security hardening and portfolio demonstration
