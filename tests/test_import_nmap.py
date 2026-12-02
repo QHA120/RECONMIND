@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -57,6 +58,45 @@ def test_cli_writes_json_output(tmp_path: Path) -> None:
     assert exit_code == 0
     assert output.exists()
     assert '"hosts"' in output.read_text(encoding="utf-8")
+
+
+def test_imported_scan_can_be_summarized_with_metadata(
+    tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    imported_path = tmp_path / "scan.json"
+    import_exit_code = main(
+        [
+            "--log-level",
+            "ERROR",
+            "import-nmap",
+            "--input",
+            str(FIXTURE),
+            "--output",
+            str(imported_path),
+        ]
+    )
+    assert import_exit_code == 0
+
+    summarize_exit_code = main(
+        [
+            "--log-level",
+            "ERROR",
+            "summarize",
+            "--input",
+            str(imported_path),
+            "--format",
+            "json",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    report = json.loads(captured.out)
+    assert summarize_exit_code == 0
+    assert captured.err == ""
+    assert report["scan_metadata"]["scanner"] == "nmap"
+    assert report["scan_metadata"]["source_type"] == "nmap_xml"
+    assert report["scan_metadata"]["evidence_host_count"] == "1"
+    assert report["hosts"][0]["open_ports"][0] == "22/tcp: ssh (OpenSSH 9.2p1)"
 
 
 def test_output_directory_creation_failure(tmp_path: Path) -> None:

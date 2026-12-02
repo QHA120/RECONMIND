@@ -41,6 +41,13 @@ python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
 ```
 
+Run the test suite and lint checks:
+
+```bash
+python -m pytest -q
+python -m ruff check .
+```
+
 ### Import command
 
 ```bash
