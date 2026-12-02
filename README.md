@@ -55,9 +55,41 @@ python -m reconmind import-nmap --input tests/fixtures/sanitized_nmap.xml --outp
 
 ### Summarize imported JSON
 
+Text output remains the default:
+
 ```bash
 python -m reconmind summarize --input data/processed/metasploitable.json
 ```
+
+Filter by host address, open port, or service name. Filters can be combined; different filter types are combined with AND logic. Repeat a filter to match any of its values:
+
+```bash
+python -m reconmind summarize \
+  --input data/processed/metasploitable.json \
+  --host 192.168.56.102 \
+  --port 80 \
+  --service http
+```
+
+Generate a structured Markdown report:
+
+```bash
+python -m reconmind summarize \
+  --input data/processed/metasploitable.json \
+  --format markdown \
+  --output reports/metasploitable.md
+```
+
+Generate machine-readable JSON:
+
+```bash
+python -m reconmind summarize \
+  --input data/processed/metasploitable.json \
+  --format json \
+  --output reports/metasploitable.json
+```
+
+Without `--output`, the selected report is written to standard output. Output files create missing parent directories automatically. Logs are kept separate from report content, so JSON and Markdown reports can be redirected or saved safely.
 
 This summary is deterministic observed Nmap service data and is not a confirmed vulnerability assessment.
 
@@ -66,10 +98,10 @@ This summary is deterministic observed Nmap service data and is not a confirmed 
 The output JSON preserves observed data and includes:
 
 - Scan metadata (`scanner`, `args`, timing, runstats)
-- Hosts and addresses
+- Hosts, addresses, hostnames, and MAC addresses (including vendor when available)
 - Ports and protocols
 - Service names/products/versions when present
-- Source/evidence metadata showing where the artifact came from
+- Import timestamp and source/evidence metadata when available
 
 ## Safety boundary
 
