@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -14,6 +15,8 @@ def test_import_analyze_graph_validate_and_review_workflow(
     graph_path = tmp_path / "graph.json"
     validation_path = tmp_path / "validation.json"
     ledger_path = tmp_path / "reviews.json"
+    report_path = tmp_path / "evidence-report.json"
+    database_path = tmp_path / "local-scans.sqlite3"
 
     commands = [
         [
@@ -71,11 +74,51 @@ def test_import_analyze_graph_validate_and_review_workflow(
         )
         == 0
     )
+    assert (
+        main(
+            [
+                "--log-level",
+                "ERROR",
+                "report",
+                "--input",
+                str(imported_path),
+                "--reviews",
+                str(ledger_path),
+                "--format",
+                "json",
+                "--output",
+                str(report_path),
+            ]
+        )
+        == 0
+    )
+    for _ in range(2):
+        assert (
+            main(
+                [
+                    "--log-level",
+                    "ERROR",
+                    "store",
+                    "add",
+                    "--input",
+                    str(imported_path),
+                    "--database",
+                    str(database_path),
+                ]
+            )
+            == 0
+        )
 
     capsys.readouterr()
     graph = json.loads(graph_path.read_text(encoding="utf-8"))
     validation = json.loads(validation_path.read_text(encoding="utf-8"))
     reviews = json.loads(ledger_path.read_text(encoding="utf-8"))
+    evidence_report = json.loads(report_path.read_text(encoding="utf-8"))
     assert graph["nodes"] and graph["edges"]
     assert validation["status"] == "pass"
     assert reviews["reviews"][0]["finding_id"] == finding_id
+    assert evidence_report["artifact"]["sha256"] == hashlib.sha256(
+        imported_path.read_bytes()
+    ).hexdigest()
+    assert evidence_report["analysis_sha256"] == reviews["reviews"][0]["analysis_sha256"]
+    assert evidence_report["reviews"][0]["finding_id"] == finding_id

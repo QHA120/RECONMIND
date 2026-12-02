@@ -7,7 +7,7 @@ RECONMIND is a defensive security research project designed to analyze structure
 ## Current status
 
 Phase 0 environment audit and initial Phase 1 lab validation are complete.
-Phase 2 provides CLI Nmap XML ingestion; Phase 3 adds deterministic analysis, an observation graph, passive artifact checks, and human review records.
+Phase 2 provides CLI Nmap XML ingestion; Phase 3 adds deterministic analysis, an observation graph, passive artifact checks, human review records, local storage, and evidence reports.
 
 Validated:
 
@@ -19,10 +19,10 @@ Validated:
 - Metasploitable 2 at `192.168.56.102`
 - Nmap XML output generated for the authorized Metasploitable target
 
-Not yet implemented:
+Not included in this branch:
 
-- Database
-- AI provider integration
+- Web dashboard (tracked separately)
+- AI provider adapters or external calls
 - Active validation (the tool does not run scans or network probes)
 
 ## CLI and read-only analysis
@@ -155,6 +155,38 @@ python -m reconmind review \
 
 Review records are append-only and linked to the exact analysis file by SHA-256. Decisions are documentation only: they do not trigger, authorize, or configure network actions.
 
+### Local scan storage
+
+Imported artifacts can be kept in a local SQLite database. The default database path is `data/reconmind.sqlite3`; override it with `--database`:
+
+```bash
+python -m reconmind store add \
+  --input data/processed/metasploitable.json \
+  --database data/reconmind.sqlite3
+python -m reconmind store list --database data/reconmind.sqlite3
+python -m reconmind store show --id 1 --database data/reconmind.sqlite3
+```
+
+Storage is local and idempotent for identical normalized JSON. It creates no network connections and does not trigger analysis.
+
+### Evidence reports
+
+Combine artifact provenance, deterministic observations, graph data, passive validation, and any human reviews linked to the exact analysis:
+
+```bash
+python -m reconmind report \
+  --input data/processed/metasploitable.json \
+  --reviews reports/reviews.json \
+  --format markdown \
+  --output reports/evidence.md
+```
+
+Use `--format json` for machine-readable output. The report includes the imported artifact SHA-256 and analysis SHA-256; it excludes absolute local paths and fails if the input artifact changes while the report is being generated.
+
+### Provider-neutral AI interface
+
+`reconmind.ai` defines typed request/response contracts and an explicit provider-injection boundary. Building a request makes no provider call, and the project includes no provider adapter, network request, or credential handling. Any future adapter must be supplied explicitly by the caller.
+
 ### Imported JSON content
 
 The imported scan JSON preserves observed data and includes:
@@ -177,9 +209,9 @@ Use RECONMIND only against localhost, the private VirtualBox lab, or systems for
 2. CLI MVP and safe Nmap XML ingestion
 3. Deterministic attack-surface analysis (read-only rules available)
 4. Attack-surface graph (observed relationships available)
-5. Web dashboard
-6. AI analysis abstraction
+5. Web dashboard (separate draft work)
+6. Provider-neutral AI analysis abstraction (available; no adapters or external calls)
 7. Human review records (decision ledger available)
 8. Passive artifact validation (available; no active probes)
-9. Evidence and reporting
-10. Security hardening and portfolio demonstration
+9. Evidence and reporting (available)
+10. Security hardening and portfolio demonstration (CLI workflow and automated checks available)

@@ -17,6 +17,52 @@ class ReviewError(SummaryError):
 _DECISIONS = {"acknowledged", "dismissed", "needs_review"}
 
 
+def _read_review_ledger(ledger_path: Path) -> dict:
+    if not ledger_path.exists():
+        return {"version": 1, "reviews": []}
+    try:
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ReviewError(f"Failed to read review ledger '{ledger_path}': {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ReviewError(f"Review ledger is not valid UTF-8: {ledger_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise ReviewError(f"Invalid JSON in review ledger '{ledger_path}': {exc}") from exc
+
+    if (
+        not isinstance(ledger, dict)
+        or type(ledger.get("version")) is not int
+        or ledger["version"] != 1
+        or not isinstance(ledger.get("reviews"), list)
+    ):
+        raise ReviewError(f"Unsupported or malformed review ledger: {ledger_path}")
+    for review in ledger["reviews"]:
+        if (
+            not isinstance(review, dict)
+            or not isinstance(review.get("analysis_sha256"), str)
+            or len(review["analysis_sha256"]) != 64
+            or any(character not in "0123456789abcdef" for character in review["analysis_sha256"])
+            or not isinstance(review.get("finding_id"), str)
+            or not isinstance(review.get("decision"), str)
+            or review["decision"] not in _DECISIONS
+            or not isinstance(review.get("reviewer"), str)
+            or not isinstance(review.get("rationale"), str)
+            or not isinstance(review.get("reviewed_at"), str)
+        ):
+            raise ReviewError(f"Malformed review entry in ledger: {ledger_path}")
+    return ledger
+
+
+def reviews_for_analysis(ledger_path: Path, analysis_sha256: str) -> list[dict]:
+    """Return review records bound to the exact analysis report hash."""
+    ledger = _read_review_ledger(ledger_path)
+    return [
+        review
+        for review in ledger["reviews"]
+        if review["analysis_sha256"] == analysis_sha256
+    ]
+
+
 def record_finding_review(
     analysis_path: Path,
     ledger_path: Path,
@@ -49,22 +95,7 @@ def record_finding_review(
     ):
         raise ReviewError(f"Finding '{finding_id}' does not exist in the analysis report")
 
-    ledger = {"version": 1, "reviews": []}
-    if ledger_path.exists():
-        try:
-            ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
-        except OSError as exc:
-            raise ReviewError(f"Failed to read review ledger '{ledger_path}': {exc}") from exc
-        except UnicodeDecodeError as exc:
-            raise ReviewError(f"Review ledger is not valid UTF-8: {ledger_path}") from exc
-        except json.JSONDecodeError as exc:
-            raise ReviewError(f"Invalid JSON in review ledger '{ledger_path}': {exc}") from exc
-        if (
-            not isinstance(ledger, dict)
-            or ledger.get("version") != 1
-            or not isinstance(ledger.get("reviews"), list)
-        ):
-            raise ReviewError(f"Unsupported or malformed review ledger: {ledger_path}")
+    ledger = _read_review_ledger(ledger_path)
 
     review = {
         "analysis_sha256": hashlib.sha256(analysis_bytes).hexdigest(),
