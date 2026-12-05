@@ -88,6 +88,27 @@ body.cyber-fx-scanlines::after {
   box-shadow: inset 0 0 16px rgba(56, 242, 255, 0.09), 0 0 16px rgba(56, 242, 255, 0.08);
 }
 
+/* Triage Table Headers & Filter Focus Ergonomics */
+.data-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--cyber-surface-strong);
+  border-bottom: 1px solid var(--cyber-border-strong);
+  font-family: var(--cyber-font-mono);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.filter-grid input:focus-visible,
+.filter-grid select:focus-visible,
+.services-toolbar input:focus-visible,
+.services-toolbar select:focus-visible {
+  outline: 2px solid var(--cyber-cyan);
+  outline-offset: 2px;
+}
+
 .brand-mark {
   box-shadow: 0 0 18px rgba(56, 242, 255, 0.28);
 }
