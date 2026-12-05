@@ -315,11 +315,23 @@ async def _read_limited_json_body(request: Request) -> dict:
 
     try:
         raw_text = raw_bytes.decode("utf-8")
-        parsed = json.loads(raw_text)
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+    except UnicodeDecodeError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Malformed or excessively nested JSON request body.",
+            detail="Malformed UTF-8 request body.",
+        ) from exc
+
+    try:
+        parsed = json.loads(raw_text)
+    except RecursionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Artifact exceeds the maximum JSON nesting depth.",
+        ) from exc
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Malformed JSON request body.",
         ) from exc
 
     if not isinstance(parsed, dict):
