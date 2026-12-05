@@ -382,6 +382,10 @@
       downY: 0,
     };
 
+    btnOrbit.setAttribute("aria-pressed", String(eng.autoRotate));
+    btnStrata.setAttribute("aria-pressed", String(eng.strata));
+    btnPackets.setAttribute("aria-pressed", String(eng.packets));
+    btnExpand.setAttribute("aria-pressed", String(eng.expanded));
     if (!eng.autoRotate) btnOrbit.classList.remove("is-on");
     if (!eng.packets) btnPackets.classList.remove("is-on");
 
@@ -993,6 +997,7 @@
       eng.expanded = typeof force === "boolean" ? force : !eng.expanded;
       stage.classList.toggle("is-expanded", eng.expanded);
       btnExpand.classList.toggle("is-on", eng.expanded);
+      btnExpand.setAttribute("aria-pressed", String(eng.expanded));
       btnExpand.textContent = eng.expanded ? "EXIT FULL" : "EXPAND";
       setTimeout(resize, 30);
     }
@@ -1014,16 +1019,19 @@
     btnOrbit.addEventListener("click", () => {
       eng.autoRotate = !eng.autoRotate;
       btnOrbit.classList.toggle("is-on", eng.autoRotate);
+      btnOrbit.setAttribute("aria-pressed", String(eng.autoRotate));
     });
 
     btnStrata.addEventListener("click", () => {
       eng.strata = !eng.strata;
       btnStrata.classList.toggle("is-on", eng.strata);
+      btnStrata.setAttribute("aria-pressed", String(eng.strata));
     });
 
     btnPackets.addEventListener("click", () => {
       eng.packets = !eng.packets;
       btnPackets.classList.toggle("is-on", eng.packets);
+      btnPackets.setAttribute("aria-pressed", String(eng.packets));
     });
 
     btnReset3D.addEventListener("click", resetCamera);
