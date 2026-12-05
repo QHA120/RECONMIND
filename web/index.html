@@ -3,119 +3,1037 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#101815">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-    <title>RECONMIND | Local Scan Dashboard</title>
+    <meta name="theme-color" content="#090b10">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <title>RECONMIND 2.0 | Attack Surface Intelligence</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="dashboard.css">
+    <link rel="stylesheet" href="cyber-theme.css">
     <script src="dashboard.js" defer></script>
+    <script src="cyber-3d.js" defer></script>
+    <script src="cyber-hud.js" defer></script>
   </head>
   <body>
-    <header class="site-header">
-      <a class="brand" href="./" aria-label="RECONMIND dashboard home">
-        <span class="brand-mark" aria-hidden="true">R</span>
-        <span>RECONMIND</span>
-      </a>
-      <span class="local-badge"><span aria-hidden="true"></span> LOCAL VIEWER</span>
-    </header>
+    <a class="skip-link" href="#main-content">Skip to main content</a>
 
-    <main class="page-shell">
-      <section class="intro" aria-labelledby="page-title">
-        <p class="eyebrow">AUTHORIZED RECONNAISSANCE / READ-ONLY</p>
-        <h1 id="page-title">See your <span>attack surface.</span></h1>
-        <p class="intro-copy">
-          Review imported Nmap observations without running scans or sending artifacts anywhere.
-          Choose an imported scan JSON file or a RECONMIND summary report to begin.
+    <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden>
+      <div class="auth-card">
+        <a class="auth-brand" href="./" aria-label="RECONMIND home">
+          <span class="brand-mark" aria-hidden="true">R</span>
+          <span>
+            <strong>RECONMIND</strong>
+            <small>CLOUD WORKSPACE</small>
+          </span>
+        </a>
+
+        <p class="eyebrow" id="auth-eyebrow">SECURE WORKSPACE ACCESS</p>
+        <h1 id="auth-title">Welcome back.</h1>
+        <p id="auth-description" class="auth-description">
+          Sign in to access your private scan history and security analysis workspace.
         </p>
 
-        <div class="upload-panel">
-          <label class="upload-button" for="scan-file">
-            <span class="upload-icon" aria-hidden="true">+</span>
-            Choose JSON artifact
+        <form id="auth-form" class="auth-form">
+          <label class="auth-field" for="auth-email">
+            Email address
+            <input id="auth-email" name="email" type="email"
+              autocomplete="email" maxlength="320"
+              placeholder="you@example.com" required>
           </label>
-          <input id="scan-file" type="file" accept=".json,application/json">
-          <div class="upload-copy">
-            <strong id="file-name">No artifact selected</strong>
-            <span>Files are read in this browser and are not uploaded.</span>
+
+          <label class="auth-field" for="auth-password">
+            Password
+            <input id="auth-password" name="password" type="password"
+              autocomplete="current-password" maxlength="1024"
+              placeholder="Enter your password" required>
+          </label>
+
+          <button id="auth-submit" class="btn btn-primary auth-submit" type="submit">
+            Sign in
+          </button>
+        </form>
+
+        <button id="auth-mode-toggle" class="auth-mode-toggle" type="button">
+          Need an account? Create one
+        </button>
+
+        <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
+        <p class="auth-security-note">
+          Your session is protected by server-side token storage and secure browser cookies.
+        </p>
+      </div>
+    </section>
+
+    <div class="app-shell">
+      <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
+
+      <aside id="sidebar" class="sidebar" aria-label="Primary navigation">
+        <div class="sidebar-header">
+          <a class="brand" href="./" aria-label="RECONMIND dashboard home">
+            <span class="brand-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
+                <circle cx="12" cy="12" r="2.5"/>
+              </svg>
+            </span>
+            <span class="brand-text">
+              <span class="brand-name">RECONMIND</span>
+              <span id="brand-version" class="brand-version">2.0 LOCAL</span>
+            </span>
+          </a>
+          <button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="Close navigation menu">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M18 6L6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+
+        <nav class="sidebar-nav" aria-label="Dashboard modules">
+          <div class="nav-group">
+            <p class="nav-group-label">Analysis</p>
+            <button class="nav-item is-active" type="button" data-view="overview" aria-current="page">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="9" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="5" rx="1.5"/>
+                <rect x="14" y="12" width="7" height="9" rx="1.5"/>
+                <rect x="3" y="16" width="7" height="5" rx="1.5"/>
+              </svg>
+              <span>Overview</span>
+            </button>
+            <button class="nav-item" type="button" data-view="surface">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                <path d="M12 8v4M12 16h.01"/>
+              </svg>
+              <span>Attack Surface</span>
+              <span id="nav-badge-surface" class="nav-count" hidden>0</span>
+            </button>
+            <button class="nav-item" type="button" data-view="hosts">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="20" height="6" rx="1.5"/>
+                <rect x="2" y="14" width="20" height="6" rx="1.5"/>
+                <path d="M6 7h.01M6 17h.01"/>
+              </svg>
+              <span>Host Inventory</span>
+              <span id="nav-badge-hosts" class="nav-count" hidden>0</span>
+            </button>
+            <button class="nav-item" type="button" data-view="services">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 17l6-6-6-6M12 19h8"/>
+              </svg>
+              <span>Services</span>
+              <span id="nav-badge-services" class="nav-count" hidden>0</span>
+            </button>
+            <button class="nav-item" type="button" data-view="graph">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="5" r="2.5"/>
+                <circle cx="5" cy="18" r="2.5"/>
+                <circle cx="19" cy="18" r="2.5"/>
+                <path d="M10.5 7.2L6.5 15.8M13.5 7.2l4 8.6M7.5 18h9"/>
+              </svg>
+              <span>Network Graph</span>
+            </button>
+            <button class="nav-item" type="button" data-view="evidence">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                <path d="M14 2v6h6M9 15l2 2 4-4"/>
+              </svg>
+              <span>Evidence</span>
+            </button>
           </div>
-          <p id="load-status" class="load-status" role="status" aria-live="polite">
-            Waiting for a JSON artifact.
-          </p>
-        </div>
-      </section>
 
-      <section id="dashboard" class="dashboard" aria-labelledby="dashboard-title" hidden>
-        <div class="section-title">
-          <div>
-            <p class="eyebrow">SCAN OVERVIEW</p>
-            <h2 id="dashboard-title">Observed services</h2>
+          <div class="nav-group">
+            <p class="nav-group-label">Workspace</p>
+            <button class="nav-item" type="button" data-view="reports">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="7 10 12 15 17 10"/>
+                <line x1="12" y1="15" x2="12" y2="3"/>
+              </svg>
+              <span>Reports</span>
+              <span class="nav-tag">LOCAL</span>
+            </button>
+            <button class="nav-item" type="button" data-view="settings">
+              <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+              <span>Settings</span>
+            </button>
           </div>
-          <span id="artifact-name" class="artifact-name"></span>
-        </div>
+        </nav>
 
-        <section class="metadata-panel" aria-labelledby="metadata-title">
-          <h3 id="metadata-title">Scan metadata</h3>
-          <dl id="metadata-list" class="metadata-list"></dl>
-        </section>
-
-        <div class="metric-grid" aria-label="Scan totals">
-          <article class="metric-card">
-            <span class="metric-label">Hosts in artifact</span>
-            <strong id="host-total">0</strong>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label">Hosts shown</span>
-            <strong id="host-visible">0</strong>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label">Services shown</span>
-            <strong id="service-total">0</strong>
-          </article>
-        </div>
-
-        <section class="results" aria-labelledby="results-title">
-          <div class="results-heading">
-            <div>
-              <p class="eyebrow">FILTERS</p>
-              <h2 id="results-title">Host inventory</h2>
+        <div class="sidebar-footer">
+          <div class="boundary-card">
+            <div class="boundary-title">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="boundary-title">Local-Only Boundary</span>
             </div>
-            <button id="clear-filters" class="text-button" type="button">Clear filters</button>
+            <p>Browser preview stays in memory. Saving transmits only to your local server (<code>connect-src 'self'</code>).</p>
           </div>
-
-          <div class="filter-grid">
-            <label>
-              Host
-              <input id="host-filter" type="search" placeholder="Address or hostname">
-            </label>
-            <label>
-              Port
-              <input id="port-filter" type="number" min="1" max="65535" placeholder="Any port">
-            </label>
-            <label>
-              Service
-              <input id="service-filter" type="search" placeholder="Name, e.g. ssh">
-            </label>
-          </div>
-          <p id="filter-status" class="filter-status" aria-live="polite"></p>
-          <div id="host-list" class="host-list"></div>
-        </section>
-      </section>
-
-      <section id="empty-state" class="empty-state" aria-labelledby="empty-title">
-        <div class="empty-icon" aria-hidden="true">01</div>
-        <div>
-          <h2 id="empty-title">Start with an authorized scan artifact</h2>
-          <p>
-            The dashboard only displays recorded service observations. It does not scan targets,
-            test vulnerabilities, or make network requests for your data.
-          </p>
         </div>
-      </section>
+      </aside>
 
-      <p class="safety-note">
-        Observed Nmap service data is not a confirmed vulnerability assessment. Use artifacts
-        collected only from systems you are authorized to assess.
-      </p>
-    </main>
+      <div class="workspace">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button id="sidebar-toggle" class="icon-button mobile-only" type="button" aria-label="Open navigation menu" aria-expanded="false" aria-controls="sidebar">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M3 6h18M3 12h18M3 18h18"/>
+              </svg>
+            </button>
+            <div class="topbar-context">
+              <span class="topbar-brand-mobile">RECONMIND</span>
+              <h1 id="view-heading" class="topbar-title">Overview</h1>
+            </div>
+          </div>
+
+          <div class="topbar-right">
+            <div id="cloud-account" class="cloud-account" hidden>
+              <span id="cloud-user-email" class="cloud-user-email"></span>
+              <button id="cloud-logout" class="btn btn-ghost btn-sm" type="button">
+                Sign out
+              </button>
+            </div>
+            <span id="local-api-badge" class="local-badge" title="Local viewer and same-origin SQLite API status">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="local-api-badge-text">LOCAL VIEWER</span>
+            </span>
+
+            <div class="artifact-pill" title="Currently loaded JSON artifact">
+              <span class="artifact-pill-label">Artifact</span>
+              <span id="artifact-name" class="artifact-name">None loaded</span>
+            </div>
+
+            <button id="save-history-btn" class="btn btn-secondary btn-sm" type="button" hidden>
+              Save to Local History
+            </button>
+
+            <label class="btn btn-primary btn-sm" for="scan-file">
+              <span aria-hidden="true">+</span>
+              <span>Load JSON</span>
+            </label>
+
+            <button id="clear-artifact" class="btn btn-ghost btn-sm" type="button" hidden>
+              Unload
+            </button>
+          </div>
+        </header>
+
+        <main id="main-content" class="main-content" tabindex="-1">
+          <section id="import-banner" class="import-banner" aria-labelledby="page-title">
+            <div class="import-intro">
+              <p class="eyebrow">AUTHORIZED RECONNAISSANCE / READ-ONLY</p>
+              <h2 id="page-title" class="hero-title">Inspect your <span>attack surface.</span></h2>
+              <p id="intro-copy" class="intro-copy">
+                Analyze imported Nmap scan JSON and RECONMIND summary artifacts locally in your browser.
+                No network requests, no uploads, and no active scanning.
+              </p>
+            </div>
+
+            <div id="dropzone" class="upload-panel">
+              <input id="scan-file" type="file" accept=".json,application/json">
+              <label class="upload-button" for="scan-file">
+                <span class="upload-icon" aria-hidden="true">+</span>
+                <span>Choose JSON artifact</span>
+              </label>
+              <div class="upload-copy">
+                <strong id="file-name">No artifact selected</strong>
+                <span>Drop a local <code>.json</code> file here or browse. Processed strictly in memory.</span>
+              </div>
+              <div class="load-status-row">
+                <span id="load-spinner" class="spinner" aria-hidden="true" hidden></span>
+                <p id="load-status" class="load-status" role="status" aria-live="polite">
+                  Waiting for a JSON artifact.
+                </p>
+              </div>
+              <section id="import-pipeline" class="import-pipeline" data-state="idle"
+                aria-label="Local artifact processing pipeline" hidden>
+                <div class="import-pipeline-head">
+                  <span class="import-pipeline-title">ARTIFACT PROCESSING PIPELINE</span>
+                  <span id="import-pipeline-status" class="import-pipeline-status" role="status" aria-live="polite">AWAITING FILE</span>
+                </div>
+                <ol class="import-pipeline-steps" aria-label="Processing stages">
+                  <li data-import-stage="read" data-state="pending">
+                    <span class="import-stage-index">01</span>
+                    <span class="import-stage-name">READ</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="decode" data-state="pending">
+                    <span class="import-stage-index">02</span>
+                    <span class="import-stage-name">DECODE</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="hash" data-state="pending">
+                    <span class="import-stage-index">03</span>
+                    <span class="import-stage-name">HASH</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="normalize" data-state="pending">
+                    <span class="import-stage-index">04</span>
+                    <span class="import-stage-name">NORMALIZE / VALIDATE</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="render" data-state="pending">
+                    <span class="import-stage-index">05</span>
+                    <span class="import-stage-name">RENDER</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                </ol>
+              </section>
+              <p id="storage-hint" class="storage-hint">
+                Browser preview never leaves your device. Optional <strong>Save to Local History</strong> stores artifacts only in the SQLite database on your local machine.
+              </p>
+            </div>
+          </section>
+
+          <section id="history-panel" class="glass-card history-panel" aria-labelledby="history-title">
+            <div class="card-head history-head">
+              <div>
+                <p class="eyebrow">PERSISTENT SCAN HISTORY</p>
+                <h2 id="history-title">Stored local scans</h2>
+              </div>
+              <div class="history-head-controls">
+                <span id="api-status-badge" class="status-badge status-unknown">Checking API...</span>
+                <button id="refresh-history-btn" class="btn btn-secondary btn-xs" type="button">Refresh</button>
+              </div>
+            </div>
+            <p id="history-status" class="history-status" role="status" aria-live="polite">
+              Connecting to local RECONMIND API...
+            </p>
+            <div id="history-list" class="history-list" hidden></div>
+          </section>
+
+          <section id="empty-state" class="empty-state" aria-labelledby="empty-title">
+            <div class="empty-hero-grid">
+              <div class="empty-primary">
+                <div class="empty-icon" aria-hidden="true">01</div>
+                <div>
+                  <h2 id="empty-title">Start with an authorized scan artifact</h2>
+                  <p>
+                    Import a JSON file produced by <code>reconmind import-nmap</code> or
+                    <code>reconmind summarize --format json</code>. All charts, host tables,
+                    observation rules, and relationship graphs render directly from your artifact.
+                  </p>
+                </div>
+              </div>
+
+              <div class="capability-grid" aria-label="Available local capabilities">
+                <article class="capability-card">
+                  <span class="cap-tag">ANALYTICS</span>
+                  <h3>Service &amp; Port Telemetry</h3>
+                  <p>Interactive native SVG distributions for services, ports, protocols, and host states.</p>
+                </article>
+                <article class="capability-card">
+                  <span class="cap-tag">INVENTORY</span>
+                  <h3>Search, Filter &amp; Sort</h3>
+                  <p>Inspect IP addresses, hostnames, MAC vendors, open ports, and service banners.</p>
+                </article>
+                <article class="capability-card">
+                  <span class="cap-tag">TOPOLOGY</span>
+                  <h3>Observation Graph</h3>
+                  <p>Explore host-to-address and host-to-service links derived strictly from artifact evidence.</p>
+                </article>
+              </div>
+            </div>
+          </section>
+
+          <div id="dashboard" class="dashboard" aria-labelledby="dashboard-title" hidden>
+            <!-- VIEW: OVERVIEW -->
+            <section id="view-overview" class="view-panel" data-view-panel="overview" aria-labelledby="dashboard-title">
+              <div class="section-title">
+                <div>
+                  <p class="eyebrow">SCAN OVERVIEW</p>
+                  <h2 id="dashboard-title">Telemetry &amp; surface distribution</h2>
+                </div>
+                <div class="section-actions">
+                  <button class="btn btn-secondary btn-sm" type="button" data-jump-view="hosts">Open Host Inventory</button>
+                  <button class="btn btn-secondary btn-sm" type="button" data-jump-view="graph">View Network Graph</button>
+                </div>
+              </div>
+
+              <div class="kpi-grid" aria-label="Scan totals">
+                <article class="metric-card">
+                  <div class="metric-header">
+                    <span class="metric-label">Total hosts</span>
+                    <span class="metric-accent-dot dot-lime" aria-hidden="true"></span>
+                  </div>
+                  <strong id="host-total">0</strong>
+                  <span id="host-total-sub" class="metric-sub">In loaded artifact</span>
+                </article>
+
+                <article class="metric-card">
+                  <div class="metric-header">
+                    <span class="metric-label">Hosts up</span>
+                    <span class="metric-accent-dot dot-lime" aria-hidden="true"></span>
+                  </div>
+                  <strong id="metric-hosts-up">0</strong>
+                  <span id="metric-hosts-up-sub" class="metric-sub">Reported up</span>
+                </article>
+
+                <article class="metric-card">
+                  <div class="metric-header">
+                    <span class="metric-label">Hosts down</span>
+                    <span class="metric-accent-dot dot-muted" aria-hidden="true"></span>
+                  </div>
+                  <strong id="metric-hosts-down">0</strong>
+                  <span id="metric-hosts-down-sub" class="metric-sub">Reported down</span>
+                </article>
+
+                <article class="metric-card">
+                  <div class="metric-header">
+                    <span class="metric-label">Observed services</span>
+                    <span class="metric-accent-dot dot-purple" aria-hidden="true"></span>
+                  </div>
+                  <strong id="metric-observed-services">0</strong>
+                  <span id="metric-observed-services-sub" class="metric-sub">Unique service labels</span>
+                </article>
+
+                <article class="metric-card">
+                  <div class="metric-header">
+                    <span class="metric-label">Open ports</span>
+                    <span class="metric-accent-dot dot-cyan" aria-hidden="true"></span>
+                  </div>
+                  <strong id="metric-open-ports">0</strong>
+                  <span id="metric-open-ports-sub" class="metric-sub">Across all hosts</span>
+                </article>
+
+                <article class="metric-card">
+                  <div class="metric-header">
+                    <span class="metric-label">Imported observations</span>
+                    <span class="metric-accent-dot dot-cyan" aria-hidden="true"></span>
+                  </div>
+                  <strong id="metric-observations">0</strong>
+                  <span id="metric-observations-sub" class="metric-sub">Host &amp; port records</span>
+                </article>
+              </div>
+
+              <!-- AI SECURITY ANALYSIS -->
+              <section id="ai-analysis-panel" class="glass-card panel-padded ai-analysis-panel"
+                aria-labelledby="ai-analysis-title">
+                <div class="card-head ai-analysis-head">
+                  <div>
+                    <p class="eyebrow">AI-ASSISTED SECURITY REVIEW</p>
+                    <h3 id="ai-analysis-title">AI Security Analysis</h3>
+                  </div>
+                </div>
+
+                <p class="muted-copy">
+                  AI analysis requires a saved scan. Local inference is not connected in this build;
+                  optional external analysis requires server-side enablement and explicit approval for each request.
+                  AI output is advisory and does not independently confirm vulnerabilities.
+                </p>
+
+                <div class="ai-provider-paths" role="group" aria-label="Available AI analysis paths">
+                  <section class="ai-provider-path ai-provider-path--local" aria-labelledby="ai-local-title">
+                    <div class="ai-provider-path-head">
+                      <div>
+                        <p class="eyebrow">PRIVATE PATH</p>
+                        <h4 id="ai-local-title">Local AI runtime</h4>
+                      </div>
+                      <span class="status-badge status-unknown">NOT CONNECTED</span>
+                    </div>
+                    <p>
+                      A local inference runtime is not connected in this build. No local AI analysis is available yet.
+                    </p>
+                  </section>
+
+                  <section class="ai-provider-path ai-provider-path--external" aria-labelledby="ai-external-title">
+                    <div class="ai-provider-path-head">
+                      <div>
+                        <p class="eyebrow">OPTIONAL EXTERNAL PATH</p>
+                        <h4 id="ai-external-title">External provider</h4>
+                      </div>
+                      <span id="ai-provider-status" class="status-badge ai-provider-status" data-state="checking">
+                        Checking provider
+                      </span>
+                    </div>
+                    <p id="ai-provider-name" class="ai-provider-name">Checking configured provider...</p>
+                    <p id="ai-provider-detail" class="ai-provider-detail" role="status" aria-live="polite">
+                      Checking server-side provider configuration and availability.
+                    </p>
+                    <div class="ai-processing-core" aria-hidden="true">
+                      <span class="ai-processing-core-orbit"></span>
+                      <span class="ai-processing-core-pulse"></span>
+                      <span class="ai-processing-core-center"></span>
+                    </div>
+                  </section>
+                </div>
+
+                <div class="ai-analysis-controls">
+                  <label class="ai-consent-row" for="ai-external-consent">
+                    <input id="ai-external-consent" type="checkbox" disabled>
+                    <span>
+                      I authorize sending scan-derived evidence to
+                      <strong id="ai-consent-provider">the configured external provider</strong>
+                      for this analysis only. Service names, ports, product names and versions may be shared.
+                      This is an external data transfer. Consent is cleared when the request finishes.
+                    </span>
+                  </label>
+                  <button id="ai-run-btn" class="btn btn-primary btn-sm" type="button" disabled>
+                    Run AI Analysis
+                  </button>
+                </div>
+
+                <p id="ai-status-line" class="ai-status-line" role="status" aria-live="polite">
+                  Checking AI provider availability...
+                </p>
+
+                <section id="ai-history-section" class="ai-history-section" hidden
+                  aria-labelledby="ai-history-title">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">PERSISTENT ASSESSMENTS</p>
+                      <h3 id="ai-history-title">Analysis History</h3>
+                    </div>
+                    <span class="card-hint">Saved in local SQLite</span>
+                  </div>
+                  <div id="ai-history-list" class="ai-history-list"
+                    aria-label="Saved AI assessments"></div>
+                </section>
+
+                <section id="ai-result" class="ai-result" aria-labelledby="ai-result-title" hidden>
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">COMPLETED ASSESSMENT</p>
+                      <h3 id="ai-result-title">Analysis result</h3>
+                    </div>
+                  </div>
+
+                  <p id="ai-result-model" class="ai-result-meta"></p>
+                  <p id="ai-result-counts" class="ai-result-meta"></p>
+
+                  <div class="ai-result-summary">
+                    <h4>Executive summary</h4>
+                    <p id="ai-result-summary"></p>
+                  </div>
+
+                  <div class="ai-result-grid">
+                    <section class="ai-result-section">
+                      <h4>Observations</h4>
+                      <div id="ai-observations"></div>
+                    </section>
+                    <section class="ai-result-section">
+                      <h4>Recommendations</h4>
+                      <div id="ai-recommendations"></div>
+                    </section>
+                    <section class="ai-result-section">
+                      <h4>Limitations</h4>
+                      <div id="ai-limitations"></div>
+                    </section>
+                  </div>
+
+                  <p class="ai-result-disclaimer">
+                    AI-generated analysis is advisory. Verify all observations and
+                    recommendations independently before making security decisions.
+                  </p>
+                </section>
+              </section>
+
+              <div class="analytics-grid" aria-label="Visual analytics">
+                <article class="glass-card chart-card">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">DISTRIBUTION</p>
+                      <h3>Observed services</h3>
+                    </div>
+                    <span class="card-hint">Click bar to filter</span>
+                  </div>
+                  <div id="chart-services" class="chart-container"></div>
+                </article>
+
+                <article class="glass-card chart-card">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">EXPOSURE</p>
+                      <h3>Open ports</h3>
+                    </div>
+                    <span class="card-hint">Click port to filter</span>
+                  </div>
+                  <div id="chart-ports" class="chart-container"></div>
+                </article>
+
+                <article class="glass-card chart-card">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">AVAILABILITY</p>
+                      <h3>Host status</h3>
+                    </div>
+                    <span class="card-hint">Click slice to filter</span>
+                  </div>
+                  <div id="chart-status" class="chart-container chart-donut-layout"></div>
+                </article>
+
+                <article class="glass-card chart-card">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">TRANSPORT</p>
+                      <h3>Protocol breakdown</h3>
+                    </div>
+                    <span class="card-hint">Click protocol to filter</span>
+                  </div>
+                  <div id="chart-protocols" class="chart-container"></div>
+                </article>
+              </div>
+
+              <section class="metadata-panel glass-card" aria-labelledby="metadata-title">
+                <div class="card-head">
+                  <div>
+                    <p class="eyebrow">SCAN PROVENANCE</p>
+                    <h3 id="metadata-title">Scan metadata</h3>
+                  </div>
+                  <button class="text-button" type="button" data-jump-view="evidence">Inspect full evidence</button>
+                </div>
+                <dl id="metadata-list" class="metadata-list"></dl>
+              </section>
+            </section>
+
+            <!-- VIEW: ATTACK SURFACE -->
+            <section id="view-surface" class="view-panel" data-view-panel="surface" aria-labelledby="surface-title" hidden>
+              <div class="section-title">
+                <div>
+                  <p class="eyebrow">PASSIVE OBSERVATION RULES</p>
+                  <h2 id="surface-title">Attack surface review</h2>
+                </div>
+              </div>
+
+              <div class="notice-banner notice-info" role="note">
+                <strong>Deterministic observations only:</strong> Findings below mirror RECONMIND&rsquo;s passive
+                rule engine based on imported service labels. They do not confirm exploitability, reachability,
+                or missing controls.
+              </div>
+
+              <div id="surface-summary" class="surface-summary-grid"></div>
+              <div id="surface-findings" class="surface-findings-list"></div>
+            </section>
+
+            <!-- VIEW: HOST INVENTORY -->
+            <section id="view-hosts" class="view-panel" data-view-panel="hosts" aria-labelledby="results-title" hidden>
+              <section class="results glass-card" aria-labelledby="results-title">
+                <div class="results-heading">
+                  <div>
+                    <p class="eyebrow">FILTERS &amp; SORT</p>
+                    <h2 id="results-title">Host inventory</h2>
+                  </div>
+                  <div class="inventory-counters">
+                    <span class="counter-pill">
+                      Hosts shown: <strong id="host-visible">0</strong>
+                    </span>
+                    <span class="counter-pill">
+                      Services shown: <strong id="service-total">0</strong>
+                    </span>
+                    <button id="clear-filters" class="text-button" type="button">Clear filters</button>
+                  </div>
+                </div>
+
+                <div class="filter-grid">
+                  <label>
+                    <span>Host / IP / MAC</span>
+                    <input id="host-filter" type="search" placeholder="Address, hostname, or vendor">
+                  </label>
+                  <label>
+                    <span>Port</span>
+                    <input id="port-filter" type="number" min="1" max="65535" placeholder="Any port">
+                  </label>
+                  <label>
+                    <span>Service / Product</span>
+                    <input id="service-filter" type="search" placeholder="e.g. ssh, nginx">
+                  </label>
+                  <label>
+                    <span>Host Status</span>
+                    <select id="status-filter">
+                      <option value="">All statuses</option>
+                      <option value="up">Up</option>
+                      <option value="down">Down</option>
+                      <option value="unknown">Unknown / Not recorded</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Protocol</span>
+                    <select id="protocol-filter">
+                      <option value="">All protocols</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>Sort By</span>
+                    <select id="host-sort">
+                      <option value="ip-asc">IP / Identity (A&ndash;Z)</option>
+                      <option value="ports-desc">Open ports (High &rarr; Low)</option>
+                      <option value="ports-asc">Open ports (Low &rarr; High)</option>
+                      <option value="hostname-asc">Hostname (A&ndash;Z)</option>
+                      <option value="status">Host status</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div id="active-filter-chips" class="filter-chips" hidden></div>
+                <p id="filter-status" class="filter-status" aria-live="polite"></p>
+                <div id="host-list" class="host-list"></div>
+              </section>
+            </section>
+
+            <!-- VIEW: SERVICES -->
+            <section id="view-services" class="view-panel" data-view-panel="services" aria-labelledby="services-title" hidden>
+              <div class="section-title">
+                <div>
+                  <p class="eyebrow">ENDPOINT CATALOG</p>
+                  <h2 id="services-title">Observed open services</h2>
+                </div>
+                <span id="services-count-label" class="card-hint">0 endpoints</span>
+              </div>
+
+              <section class="glass-card panel-padded">
+                <div class="services-toolbar">
+                  <label class="toolbar-field">
+                    <span>Search endpoints</span>
+                    <input id="services-search" type="search" placeholder="Filter by host, port, service, product, or version">
+                  </label>
+                  <label class="toolbar-field toolbar-field-sm">
+                    <span>Protocol</span>
+                    <select id="services-protocol-filter">
+                      <option value="">All</option>
+                    </select>
+                  </label>
+                  <label class="toolbar-field toolbar-field-sm">
+                    <span>Sort</span>
+                    <select id="services-sort">
+                      <option value="port-asc">Port (Low &rarr; High)</option>
+                      <option value="port-desc">Port (High &rarr; Low)</option>
+                      <option value="service-asc">Service (A&ndash;Z)</option>
+                      <option value="host-asc">Host (A&ndash;Z)</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div class="table-scroll">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Host</th>
+                        <th scope="col">Port</th>
+                        <th scope="col">Protocol</th>
+                        <th scope="col">Service</th>
+                        <th scope="col">Product</th>
+                        <th scope="col">Version</th>
+                        <th scope="col">Reason</th>
+                        <th scope="col">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="services-table-body"></tbody>
+                  </table>
+                </div>
+                <p id="services-empty" class="empty-results" hidden>No observed services match your search.</p>
+              </section>
+            </section>
+
+            <!-- VIEW: NETWORK GRAPH -->
+            <section id="view-graph" class="view-panel" data-view-panel="graph" aria-labelledby="graph-title" hidden>
+              <div class="section-title">
+                <div>
+                  <p class="eyebrow">OBSERVED TOPOLOGY</p>
+                  <h2 id="graph-title">Artifact relationship graph</h2>
+                </div>
+                <div class="graph-legend" aria-label="Node legend">
+                  <span class="legend-item"><span class="legend-dot dot-cyan"></span> Host</span>
+                  <span class="legend-item"><span class="legend-dot dot-muted"></span> Address</span>
+                  <span class="legend-item"><span class="legend-dot dot-purple"></span> Service endpoint</span>
+                </div>
+              </div>
+
+              <div class="notice-banner notice-info" role="note">
+                <strong>Observed relationships only:</strong> Edges depict <code>has_address</code> and
+                <code>observed_service</code> associations from the imported file. They do not represent
+                verified network reachability or an attack path.
+              </div>
+
+              <div class="graph-workspace">
+                <div class="glass-card graph-stage-card">
+                  <div class="graph-toolbar">
+                    <label class="graph-filter-label">
+                      <span>Focus host</span>
+                      <select id="graph-host-filter">
+                        <option value="">All hosts</option>
+                      </select>
+                    </label>
+                    <div class="graph-toggles" role="group" aria-label="Visible node layers">
+                      <label class="toggle-chip">
+                        <input id="graph-show-addresses" type="checkbox" checked>
+                        <span>Addresses</span>
+                      </label>
+                      <label class="toggle-chip">
+                        <input id="graph-show-services" type="checkbox" checked>
+                        <span>Services</span>
+                      </label>
+                    </div>
+                    <div class="graph-zoom-controls">
+                      <button id="graph-zoom-out" class="btn btn-secondary btn-xs" type="button" aria-label="Zoom out">-</button>
+                      <button id="graph-reset" class="btn btn-secondary btn-xs" type="button">Fit</button>
+                      <button id="graph-zoom-in" class="btn btn-secondary btn-xs" type="button" aria-label="Zoom in">+</button>
+                    </div>
+                  </div>
+
+                  <div class="graph-canvas-wrap">
+                    <svg id="network-graph-svg" class="network-graph-svg" role="group" aria-label="Interactive graph of observed host, address, and service relationships. Nodes can be selected with a pointer or keyboard. A text alternative is available below."></svg>
+                    <div class="graph-render-controls">
+                      <p id="graph-render-status" class="graph-render-status" role="status" aria-live="polite">Graph rendering status will appear here.</p>
+                      <button id="graph-render-more" class="btn btn-secondary btn-xs" type="button" hidden>Render more nodes</button>
+                    </div>
+                  </div>
+                </div>
+
+                <aside class="glass-card graph-inspector" aria-labelledby="graph-inspector-title">
+                  <p class="eyebrow">NODE INSPECTOR</p>
+                  <h3 id="graph-inspector-title">Selection details</h3>
+                  <div id="graph-inspector-body" class="graph-inspector-body">
+                    <p class="muted-copy">Select any host, address, or service node in the graph to inspect its observed properties and connections.</p>
+                  </div>
+                </aside>
+              </div>
+            </section>
+
+              <details class="graph-text-alternative">
+                <summary>Text alternative: inspect graph nodes and relationships</summary>
+                <p class="muted-copy">
+                  This list describes only the relationships recorded in the imported artifact.
+                  It does not establish network reachability or attack paths.
+                </p>
+                <div id="graph-text-alternative-body" class="graph-text-alternative-body"></div>
+              </details>
+            </section>
+            <!-- VIEW: EVIDENCE -->
+            <section id="view-evidence" class="view-panel" data-view-panel="evidence" aria-labelledby="evidence-title" hidden>
+              <div class="section-title">
+                <div>
+                  <p class="eyebrow">PROVENANCE &amp; PASSIVE VALIDATION</p>
+                  <h2 id="evidence-title">Artifact evidence</h2>
+                </div>
+              </div>
+
+              <div class="evidence-grid">
+                <article class="glass-card panel-padded">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">INTEGRITY</p>
+                      <h3>Artifact provenance</h3>
+                    </div>
+                  </div>
+                  <dl id="evidence-provenance" class="kv-list"></dl>
+                </article>
+
+                <article class="glass-card panel-padded">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">SCHEMA CHECKS</p>
+                      <h3>Passive validation</h3>
+                    </div>
+                    <span id="validation-overall-badge" class="status-badge">PASS</span>
+                  </div>
+                  <p class="muted-copy">These checks examine imported JSON structure and selected field consistency only. A PASS does not confirm host security, vulnerability absence, or service reachability. No host is contacted by these checks.</p>
+                  <div id="validation-summary" class="validation-summary" role="group" aria-label="Structural validation counts"></div>
+                  <div id="validation-checks-list" class="validation-list"></div>
+                </article>
+              </div>
+            </section>
+
+            <!-- VIEW: REPORTS -->
+            <section id="view-reports" class="view-panel" data-view-panel="reports" aria-labelledby="reports-title" hidden>
+              <div class="section-title">
+                <div>
+                  <p class="eyebrow">DOCUMENTATION</p>
+                  <h2 id="reports-title">Local report export</h2>
+                </div>
+              </div>
+
+              <div class="reports-grid">
+                <article class="glass-card panel-padded">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">AVAILABLE NOW</p>
+                      <h3>Client-side artifact export</h3>
+                    </div>
+                    <div class="report-actions">
+                      <select id="report-format-select" aria-label="Report type">
+                        <option value="executive">Executive Report (.md)</option>
+                        <option value="technical" selected>Technical Report (.md)</option>
+                        <option value="json">Structured Security Report (.json)</option>
+                      </select>
+                      <button id="copy-report-btn" class="btn btn-secondary btn-sm" type="button" disabled>Copy</button>
+                      <button id="download-report-btn" class="btn btn-primary btn-sm" type="button" disabled>Download</button>
+                    </div>
+                  </div>
+                  <p class="muted-copy">Generated locally from the currently loaded artifact. Preview, copy and download do not upload scan content.</p>
+                  <p id="report-preview-meta" class="report-preview-meta" role="status" aria-live="polite">Load an artifact to generate a report preview.</p>
+                  <pre id="report-preview" class="code-preview" tabindex="0" aria-label="Generated report preview" aria-describedby="report-preview-meta"></pre>
+                </article>
+
+                <article class="glass-card panel-padded">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">ROADMAP</p>
+                      <h3>Planned reporting capabilities</h3>
+                    </div>
+                    <span class="planned-badge">PLANNED</span>
+                  </div>
+                  <ul class="planned-list">
+                    <li>
+                      <strong>Multi-Scan Diff Reports</strong>
+                      <span class="planned-badge">PLANNED</span>
+                      <p>Compare port and service changes across two timestamped local artifacts.</p>
+                    </li>
+                    <li>
+                      <strong>Signed Evidence &amp; Review Ledger Bundles</strong>
+                      <span class="planned-badge">CLI ONLY</span>
+                      <p>Available in the Python CLI via <code>python -m reconmind report --reviews</code>.</p>
+                    </li>
+                    <li>
+                      <strong>Formatted PDF Executive Export</strong>
+                      <span class="planned-badge">PLANNED</span>
+                      <p>Offline printable PDF layout with embedded graph snapshots.</p>
+                    </li>
+                  </ul>
+                </article>
+              </div>
+            </section>
+          </div>
+
+          <!-- VIEW: SETTINGS (Available with or without loaded artifact) -->
+          <section id="view-settings" class="view-panel" data-view-panel="settings" aria-labelledby="settings-title" hidden>
+            <div class="section-title">
+              <div>
+                <p class="eyebrow">LOCAL PREFERENCES &amp; BOUNDARIES</p>
+                <h2 id="settings-title">Viewer settings</h2>
+              </div>
+            </div>
+
+            <div class="settings-grid">
+              <article class="glass-card panel-padded">
+                <div class="card-head">
+                  <div>
+                    <p class="eyebrow">DISPLAY</p>
+                    <h3>Interface preferences</h3>
+                  </div>
+                </div>
+                <div class="settings-controls">
+                  <label class="setting-row">
+                    <span>
+                      <strong>Inventory density</strong>
+                      <small>Adjust padding in host cards and endpoint tables.</small>
+                    </span>
+                    <select id="setting-density">
+                      <option value="comfortable">Comfortable</option>
+                      <option value="compact">Compact</option>
+                    </select>
+                  </label>
+
+                  <label class="setting-row">
+                    <span>
+                      <strong>Timestamp timezone</strong>
+                      <small>Applies to verified Unix epoch timestamps and ISO timestamps.</small>
+                    </span>
+                    <select id="setting-timezone">
+                      <option value="utc">UTC</option>
+                      <option value="local">Browser local time</option>
+                    </select>
+                  </label>
+
+                  <div class="setting-row">
+                    <span>
+                      <strong>Loaded session artifact</strong>
+                      <small>Unload the current JSON artifact from browser memory.</small>
+                    </span>
+                    <button id="settings-clear-artifact" class="btn btn-secondary btn-sm" type="button">Unload artifact</button>
+                  </div>
+                </div>
+              </article>
+
+              <article class="glass-card panel-padded">
+                <div class="card-head">
+                  <div>
+                    <p class="eyebrow">APPLICATION SECURITY</p>
+                    <h3>Read-only &amp; CSP enforcement</h3>
+                  </div>
+                  <span class="status-badge status-pass">ENFORCED</span>
+                </div>
+                <ul class="security-facts">
+                  <li><code>connect-src 'self'</code> allows requests only to the same-origin local RECONMIND server; external domains remain blocked.</li>
+                  <li><code>default-src 'self'</code> forbids external CDNs, scripts, and remote assets.</li>
+                  <li>All untrusted JSON strings are rendered via <code>textContent</code> without HTML injection.</li>
+                  <li>Browser-only preview works offline; saving sends artifacts only to your local SQLite store (<code>data/reconmind.sqlite3</code>).</li>
+                </ul>
+              </article>
+
+              <article class="glass-card panel-padded settings-span-2">
+                <div class="card-head">
+                  <div>
+                    <p class="eyebrow">FUTURE ROADMAP</p>
+                    <h3>Planned platform modules</h3>
+                  </div>
+                  <span class="planned-badge">PLANNED</span>
+                </div>
+                <div class="planned-cards">
+                  <div class="planned-item">
+                    <div class="planned-item-head">
+                      <strong>Local SQLite Workspace Browser</strong>
+                      <span class="planned-badge">CLI ONLY</span>
+                    </div>
+                    <p>Manage persisted scans via <code>python -m reconmind store</code>. Browser direct DB sync is planned.</p>
+                  </div>
+                  <div class="planned-item">
+                    <div class="planned-item-head">
+                      <strong>Human Review Ledger Editor</strong>
+                      <span class="planned-badge">PLANNED</span>
+                    </div>
+                    <p>Interactive finding sign-off linked by SHA-256 (currently supported in CLI <code>reconmind review</code>).</p>
+                  </div>
+                  <div class="planned-item">
+                    <div class="planned-item-head">
+                      <strong>Local AI Runtime</strong>
+                      <span class="planned-badge">PLANNED</span>
+                    </div>
+                    <p>A local inference runtime is not connected in this build. The planned private-analysis path is intended to process scan evidence locally without sending it to an external AI provider.</p>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section id="no-artifact-view-notice" class="glass-card panel-padded no-artifact-notice" aria-labelledby="no-artifact-title" hidden>
+            <p class="eyebrow">SCAN REQUIRED</p>
+            <h3 id="no-artifact-title">Load a scan to inspect this module</h3>
+            <p id="no-artifact-description" class="muted-copy" aria-live="polite" aria-atomic="true">Import an authorized Nmap scan JSON or RECONMIND summary JSON, or return to Overview to load a saved scan.</p>
+            <div class="notice-actions">
+              <label class="btn btn-primary btn-sm" for="scan-file">Choose JSON artifact</label>
+              <button class="btn btn-secondary btn-sm" type="button" data-jump-view="overview">Back to Overview</button>
+            </div>
+          </section>
+
+          <footer class="workspace-footer">
+            <p class="safety-note">
+              Observed Nmap service data is not a confirmed vulnerability assessment. Use artifacts
+              collected only from systems you are authorized to assess.
+            </p>
+          </footer>
+        </main>
+      </div>
+    </div>
+
+    <!-- HOST DETAIL SLIDE-OVER DRAWER -->
+    <div id="host-drawer-backdrop" class="drawer-backdrop" hidden></div>
+    <aside id="host-drawer" class="host-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-host-title" hidden>
+      <div class="drawer-header">
+        <div>
+          <p class="eyebrow">HOST INSPECTOR</p>
+          <h2 id="drawer-host-title">Host details</h2>
+        </div>
+        <button id="drawer-close" class="icon-button" type="button" aria-label="Close host inspector">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+
+    <!-- TOAST NOTIFICATIONS -->
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="false"></div>
   </body>
 </html>

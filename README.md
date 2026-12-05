@@ -99,15 +99,36 @@ Without `--output`, the selected report is written to standard output. Output fi
 
 This summary is deterministic observed Nmap service data and is not a confirmed vulnerability assessment.
 
-### Local browser dashboard
+### Local FastAPI server & dashboard (RECONMIND 2.1)
 
-Start the read-only dashboard on the local machine:
+Launch both the RECONMIND 2.0 web dashboard and the same-origin FastAPI history API on `http://127.0.0.1:8765/`:
 
 ```bash
-python -m http.server 8000 --bind 127.0.0.1 --directory web
+python -m reconmind serve
 ```
 
-Open `http://127.0.0.1:8000`, then choose either imported scan JSON or a RECONMIND summary JSON report. The artifact is read in the browser and is not uploaded. Use the host, port, and service filters to narrow the displayed observations. The built-in HTTP server is for local development only; do not expose it to an untrusted network.
+(Equivalently: `uvicorn reconmind.api:app --host 127.0.0.1 --port 8765`.)
+
+- **Architecture**: FastAPI serves the static dashboard (`web/`) and `/api/` endpoints from the same origin (`127.0.0.1:8765`), backed by the existing Python analysis/storage engine and SQLite database.
+- **Database location**: `data/reconmind.sqlite3` (shared with `python -m reconmind store`, overrideable via `--database` on the CLI).
+- **Available API endpoints**:
+  - `GET /api/health` — Returns application name, version, API status, and SQLite database connectivity/schema status.
+  - `GET /api/scans` — Lists stored scan summaries (`id`, `original_filename`, `imported_at`, `stored_at`, `scanner`, `source_type`, `host_count`, `service_count`, `artifact_sha256`).
+  - `POST /api/scans` — Validates and idempotently stores an imported Nmap JSON or RECONMIND summary JSON payload (`{ "filename": "...", "artifact": { ... } }`).
+  - `GET /api/scans/{scan_id}` — Retrieves stored scan metadata and its exact saved JSON `payload` (returns `404` for unknown IDs).
+- **Local-only security model**:
+  - Binds exclusively to `127.0.0.1` by default (not exposed to LAN or public Internet); wildcard CORS is disabled and cross-origin write requests are rejected (`403`).
+  - Browser CSP enforces `default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`.
+  - Enforces a 10 MB request body limit (`413`), strict JSON/structure validation (`400`/`422`), filename path-traversal rejection, and zero static access to SQLite files.
+  - Browser-only JSON preview continues working offline (`python -m http.server 8000 --bind 127.0.0.1 --directory web`), while clicking **Save to Local History** transmits the artifact only to the local RECONMIND server running on your machine.
+
+### Testing & linting
+
+```bash
+python -m pytest -q
+python -m ruff check .
+node --check web/dashboard.js
+```
 
 ### Deterministic surface analysis
 

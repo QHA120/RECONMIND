@@ -241,19 +241,24 @@ def _finding_id(rule_id: str, evidence: tuple[ServiceEvidence, ...]) -> str:
     return f"{rule_id}-{digest[:12]}"
 
 
-def analyze_surface(input_path: Path) -> SurfaceAnalysis:
-    """Derive deterministic, read-only observations from imported Nmap JSON."""
-    payload = read_imported_scan_json(input_path)
+def analyze_surface_payload(payload: dict) -> SurfaceAnalysis:
+    """Derive deterministic observations directly from an imported JSON payload."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("hosts"), list):
+        raise SummaryInputError("Imported scan JSON must contain a hosts array")
+
     valid_hosts = [host for host in payload["hosts"] if isinstance(host, dict)]
+
     hosts = [
         _host_evidence(host, index)
         for index, host in enumerate(valid_hosts, start=1)
     ]
+
     services = [
         service
         for index, host in enumerate(valid_hosts, start=1)
         for service in _services_for_host(host, index)
     ]
+
     services.sort(
         key=lambda service: (
             service.host.casefold(),
@@ -269,14 +274,17 @@ def analyze_surface(input_path: Path) -> SurfaceAnalysis:
     )
 
     findings = []
+
     for rule in _RULES:
         matching = tuple(
             service
             for service in services
             if service.service.casefold() in rule["services"]
         )
+
         if not matching:
             continue
+
         findings.append(
             SurfaceFinding(
                 id=_finding_id(rule["id"], matching),
@@ -295,6 +303,11 @@ def analyze_surface(input_path: Path) -> SurfaceAnalysis:
         services=services,
         findings=findings,
     )
+
+
+def analyze_surface(input_path: Path) -> SurfaceAnalysis:
+    """Analyze an imported scan JSON file without network activity."""
+    return analyze_surface_payload(read_imported_scan_json(input_path))
 
 
 def format_analysis_json(result: SurfaceAnalysis) -> str:
