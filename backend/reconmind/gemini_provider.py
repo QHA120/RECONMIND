@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from types import SimpleNamespace
 from typing import Any
 
 try:
@@ -122,16 +123,22 @@ class GeminiProvider:
 
         try:
 
+            config_kwargs = {
+                "system_instruction": SYSTEM_INSTRUCTION,
+                "response_mime_type": "application/json",
+                "response_schema": GeminiAnalysisOutput,
+                "temperature": 0.2,
+                "max_output_tokens": 1200,
+            }
+            config = (
+                types.GenerateContentConfig(**config_kwargs)
+                if types is not None
+                else SimpleNamespace(**config_kwargs)
+            )
             response = self._client.models.generate_content(
                 model=self.model,
                 contents=contents,
-                config=types.GenerateContentConfig(
-                    system_instruction=SYSTEM_INSTRUCTION,
-                    response_mime_type="application/json",
-                    response_schema=GeminiAnalysisOutput,
-                    temperature=0.2,
-                    max_output_tokens=1200,
-                ),
+                config=config,
             )
 
             response_text = response.text
