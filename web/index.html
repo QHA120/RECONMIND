@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#090b10">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
     <title>RECONMIND 2.0 | Attack Surface Intelligence</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="dashboard.css">
@@ -12,6 +12,53 @@
   </head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
+
+    <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden>
+      <div class="auth-card">
+        <a class="auth-brand" href="./" aria-label="RECONMIND home">
+          <span class="brand-mark" aria-hidden="true">R</span>
+          <span>
+            <strong>RECONMIND</strong>
+            <small>CLOUD WORKSPACE</small>
+          </span>
+        </a>
+
+        <p class="eyebrow" id="auth-eyebrow">SECURE WORKSPACE ACCESS</p>
+        <h1 id="auth-title">Welcome back.</h1>
+        <p id="auth-description" class="auth-description">
+          Sign in to access your private scan history and security analysis workspace.
+        </p>
+
+        <form id="auth-form" class="auth-form">
+          <label class="auth-field" for="auth-email">
+            Email address
+            <input id="auth-email" name="email" type="email"
+              autocomplete="email" maxlength="320"
+              placeholder="you@example.com" required>
+          </label>
+
+          <label class="auth-field" for="auth-password">
+            Password
+            <input id="auth-password" name="password" type="password"
+              autocomplete="current-password" maxlength="1024"
+              placeholder="Enter your password" required>
+          </label>
+
+          <button id="auth-submit" class="btn btn-primary auth-submit" type="submit">
+            Sign in
+          </button>
+        </form>
+
+        <button id="auth-mode-toggle" class="auth-mode-toggle" type="button">
+          Need an account? Create one
+        </button>
+
+        <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
+        <p class="auth-security-note">
+          Your session is protected by server-side token storage and secure browser cookies.
+        </p>
+      </div>
+    </section>
 
     <div class="app-shell">
       <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
@@ -27,7 +74,7 @@
             </span>
             <span class="brand-text">
               <span class="brand-name">RECONMIND</span>
-              <span class="brand-version">2.0 LOCAL</span>
+              <span id="brand-version" class="brand-version">2.0 LOCAL</span>
             </span>
           </a>
           <button id="sidebar-close" class="icon-button mobile-only" type="button" aria-label="Close navigation menu">
@@ -116,9 +163,9 @@
           <div class="boundary-card">
             <div class="boundary-title">
               <span class="status-dot" aria-hidden="true"></span>
-              <span>Zero-Upload Boundary</span>
+              <span id="boundary-title">Local-Only Boundary</span>
             </div>
-            <p>Browser File API only. CSP blocks outbound connections (<code>connect-src 'none'</code>).</p>
+            <p>Browser preview stays in memory. Saving transmits only to your local server (<code>connect-src 'self'</code>).</p>
           </div>
         </div>
       </aside>
@@ -138,15 +185,25 @@
           </div>
 
           <div class="topbar-right">
-            <span class="local-badge" title="All analysis runs strictly inside this browser">
+            <div id="cloud-account" class="cloud-account" hidden>
+              <span id="cloud-user-email" class="cloud-user-email"></span>
+              <button id="cloud-logout" class="btn btn-ghost btn-sm" type="button">
+                Sign out
+              </button>
+            </div>
+            <span id="local-api-badge" class="local-badge" title="Local viewer and same-origin SQLite API status">
               <span class="status-dot" aria-hidden="true"></span>
-              LOCAL VIEWER
+              <span id="local-api-badge-text">LOCAL VIEWER</span>
             </span>
 
             <div class="artifact-pill" title="Currently loaded JSON artifact">
               <span class="artifact-pill-label">Artifact</span>
               <span id="artifact-name" class="artifact-name">None loaded</span>
             </div>
+
+            <button id="save-history-btn" class="btn btn-secondary btn-sm" type="button" hidden>
+              Save to Local History
+            </button>
 
             <label class="btn btn-primary btn-sm" for="scan-file">
               <span aria-hidden="true">+</span>
@@ -164,7 +221,7 @@
             <div class="import-intro">
               <p class="eyebrow">AUTHORIZED RECONNAISSANCE / READ-ONLY</p>
               <h2 id="page-title" class="hero-title">Inspect your <span>attack surface.</span></h2>
-              <p class="intro-copy">
+              <p id="intro-copy" class="intro-copy">
                 Analyze imported Nmap scan JSON and RECONMIND summary artifacts locally in your browser.
                 No network requests, no uploads, and no active scanning.
               </p>
@@ -186,7 +243,61 @@
                   Waiting for a JSON artifact.
                 </p>
               </div>
+              <section id="import-pipeline" class="import-pipeline" data-state="idle"
+                aria-label="Local artifact processing pipeline" hidden>
+                <div class="import-pipeline-head">
+                  <span class="import-pipeline-title">ARTIFACT PROCESSING PIPELINE</span>
+                  <span id="import-pipeline-status" class="import-pipeline-status" role="status" aria-live="polite">AWAITING FILE</span>
+                </div>
+                <ol class="import-pipeline-steps" aria-label="Processing stages">
+                  <li data-import-stage="read" data-state="pending">
+                    <span class="import-stage-index">01</span>
+                    <span class="import-stage-name">READ</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="decode" data-state="pending">
+                    <span class="import-stage-index">02</span>
+                    <span class="import-stage-name">DECODE</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="hash" data-state="pending">
+                    <span class="import-stage-index">03</span>
+                    <span class="import-stage-name">HASH</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="normalize" data-state="pending">
+                    <span class="import-stage-index">04</span>
+                    <span class="import-stage-name">NORMALIZE / VALIDATE</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                  <li data-import-stage="render" data-state="pending">
+                    <span class="import-stage-index">05</span>
+                    <span class="import-stage-name">RENDER</span>
+                    <span class="import-stage-state">Pending</span>
+                  </li>
+                </ol>
+              </section>
+              <p id="storage-hint" class="storage-hint">
+                Browser preview never leaves your device. Optional <strong>Save to Local History</strong> stores artifacts only in the SQLite database on your local machine.
+              </p>
             </div>
+          </section>
+
+          <section id="history-panel" class="glass-card history-panel" aria-labelledby="history-title">
+            <div class="card-head history-head">
+              <div>
+                <p class="eyebrow">PERSISTENT SCAN HISTORY</p>
+                <h2 id="history-title">Stored local scans</h2>
+              </div>
+              <div class="history-head-controls">
+                <span id="api-status-badge" class="status-badge status-unknown">Checking API...</span>
+                <button id="refresh-history-btn" class="btn btn-secondary btn-xs" type="button">Refresh</button>
+              </div>
+            </div>
+            <p id="history-status" class="history-status" role="status" aria-live="polite">
+              Connecting to local RECONMIND API...
+            </p>
+            <div id="history-list" class="history-list" hidden></div>
           </section>
 
           <section id="empty-state" class="empty-state" aria-labelledby="empty-title">
@@ -292,6 +403,128 @@
                   <span id="metric-observations-sub" class="metric-sub">Host &amp; port records</span>
                 </article>
               </div>
+
+              <!-- AI SECURITY ANALYSIS -->
+              <section id="ai-analysis-panel" class="glass-card panel-padded ai-analysis-panel"
+                aria-labelledby="ai-analysis-title">
+                <div class="card-head ai-analysis-head">
+                  <div>
+                    <p class="eyebrow">AI-ASSISTED SECURITY REVIEW</p>
+                    <h3 id="ai-analysis-title">AI Security Analysis</h3>
+                  </div>
+                </div>
+
+                <p class="muted-copy">
+                  AI analysis requires a saved scan. Local inference is not connected in this build;
+                  optional external analysis requires server-side enablement and explicit approval for each request.
+                  AI output is advisory and does not independently confirm vulnerabilities.
+                </p>
+
+                <div class="ai-provider-paths" role="group" aria-label="Available AI analysis paths">
+                  <section class="ai-provider-path ai-provider-path--local" aria-labelledby="ai-local-title">
+                    <div class="ai-provider-path-head">
+                      <div>
+                        <p class="eyebrow">PRIVATE PATH</p>
+                        <h4 id="ai-local-title">Local AI runtime</h4>
+                      </div>
+                      <span class="status-badge status-unknown">NOT CONNECTED</span>
+                    </div>
+                    <p>
+                      A local inference runtime is not connected in this build. No local AI analysis is available yet.
+                    </p>
+                  </section>
+
+                  <section class="ai-provider-path ai-provider-path--external" aria-labelledby="ai-external-title">
+                    <div class="ai-provider-path-head">
+                      <div>
+                        <p class="eyebrow">OPTIONAL EXTERNAL PATH</p>
+                        <h4 id="ai-external-title">External provider</h4>
+                      </div>
+                      <span id="ai-provider-status" class="status-badge ai-provider-status" data-state="checking">
+                        Checking provider
+                      </span>
+                    </div>
+                    <p id="ai-provider-name" class="ai-provider-name">Checking configured provider...</p>
+                    <p id="ai-provider-detail" class="ai-provider-detail" role="status" aria-live="polite">
+                      Checking server-side provider configuration and availability.
+                    </p>
+                    <div class="ai-processing-core" aria-hidden="true">
+                      <span class="ai-processing-core-orbit"></span>
+                      <span class="ai-processing-core-pulse"></span>
+                      <span class="ai-processing-core-center"></span>
+                    </div>
+                  </section>
+                </div>
+
+                <div class="ai-analysis-controls">
+                  <label class="ai-consent-row" for="ai-external-consent">
+                    <input id="ai-external-consent" type="checkbox" disabled>
+                    <span>
+                      I authorize sending scan-derived evidence to
+                      <strong id="ai-consent-provider">the configured external provider</strong>
+                      for this analysis only. Service names, ports, product names and versions may be shared.
+                      This is an external data transfer. Consent is cleared when the request finishes.
+                    </span>
+                  </label>
+                  <button id="ai-run-btn" class="btn btn-primary btn-sm" type="button" disabled>
+                    Run AI Analysis
+                  </button>
+                </div>
+
+                <p id="ai-status-line" class="ai-status-line" role="status" aria-live="polite">
+                  Checking AI provider availability...
+                </p>
+
+                <section id="ai-history-section" class="ai-history-section" hidden
+                  aria-labelledby="ai-history-title">
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">PERSISTENT ASSESSMENTS</p>
+                      <h3 id="ai-history-title">Analysis History</h3>
+                    </div>
+                    <span class="card-hint">Saved in local SQLite</span>
+                  </div>
+                  <div id="ai-history-list" class="ai-history-list"
+                    aria-label="Saved AI assessments"></div>
+                </section>
+
+                <section id="ai-result" class="ai-result" aria-labelledby="ai-result-title" hidden>
+                  <div class="card-head">
+                    <div>
+                      <p class="eyebrow">COMPLETED ASSESSMENT</p>
+                      <h3 id="ai-result-title">Analysis result</h3>
+                    </div>
+                  </div>
+
+                  <p id="ai-result-model" class="ai-result-meta"></p>
+                  <p id="ai-result-counts" class="ai-result-meta"></p>
+
+                  <div class="ai-result-summary">
+                    <h4>Executive summary</h4>
+                    <p id="ai-result-summary"></p>
+                  </div>
+
+                  <div class="ai-result-grid">
+                    <section class="ai-result-section">
+                      <h4>Observations</h4>
+                      <div id="ai-observations"></div>
+                    </section>
+                    <section class="ai-result-section">
+                      <h4>Recommendations</h4>
+                      <div id="ai-recommendations"></div>
+                    </section>
+                    <section class="ai-result-section">
+                      <h4>Limitations</h4>
+                      <div id="ai-limitations"></div>
+                    </section>
+                  </div>
+
+                  <p class="ai-result-disclaimer">
+                    AI-generated analysis is advisory. Verify all observations and
+                    recommendations independently before making security decisions.
+                  </p>
+                </section>
+              </section>
 
               <div class="analytics-grid" aria-label="Visual analytics">
                 <article class="glass-card chart-card">
@@ -497,8 +730,8 @@
                   <h2 id="graph-title">Artifact relationship graph</h2>
                 </div>
                 <div class="graph-legend" aria-label="Node legend">
-                  <span class="legend-item"><span class="legend-dot dot-lime"></span> Host</span>
-                  <span class="legend-item"><span class="legend-dot dot-cyan"></span> Address</span>
+                  <span class="legend-item"><span class="legend-dot dot-cyan"></span> Host</span>
+                  <span class="legend-item"><span class="legend-dot dot-muted"></span> Address</span>
                   <span class="legend-item"><span class="legend-dot dot-purple"></span> Service endpoint</span>
                 </div>
               </div>
@@ -536,7 +769,11 @@
                   </div>
 
                   <div class="graph-canvas-wrap">
-                    <svg id="network-graph-svg" class="network-graph-svg" role="img" aria-label="Observed host, address, and service relationship graph"></svg>
+                    <svg id="network-graph-svg" class="network-graph-svg" role="group" aria-label="Interactive graph of observed host, address, and service relationships. Nodes can be selected with a pointer or keyboard. A text alternative is available below."></svg>
+                    <div class="graph-render-controls">
+                      <p id="graph-render-status" class="graph-render-status" role="status" aria-live="polite">Graph rendering status will appear here.</p>
+                      <button id="graph-render-more" class="btn btn-secondary btn-xs" type="button" hidden>Render more nodes</button>
+                    </div>
                   </div>
                 </div>
 
@@ -550,6 +787,15 @@
               </div>
             </section>
 
+              <details class="graph-text-alternative">
+                <summary>Text alternative: inspect graph nodes and relationships</summary>
+                <p class="muted-copy">
+                  This list describes only the relationships recorded in the imported artifact.
+                  It does not establish network reachability or attack paths.
+                </p>
+                <div id="graph-text-alternative-body" class="graph-text-alternative-body"></div>
+              </details>
+            </section>
             <!-- VIEW: EVIDENCE -->
             <section id="view-evidence" class="view-panel" data-view-panel="evidence" aria-labelledby="evidence-title" hidden>
               <div class="section-title">
@@ -578,7 +824,8 @@
                     </div>
                     <span id="validation-overall-badge" class="status-badge">PASS</span>
                   </div>
-                  <p class="muted-copy">Structural checks performed locally against imported JSON fields without contacting any host.</p>
+                  <p class="muted-copy">These checks examine imported JSON structure and selected field consistency only. A PASS does not confirm host security, vulnerability absence, or service reachability. No host is contacted by these checks.</p>
+                  <div id="validation-summary" class="validation-summary" role="group" aria-label="Structural validation counts"></div>
                   <div id="validation-checks-list" class="validation-list"></div>
                 </article>
               </div>
@@ -601,16 +848,18 @@
                       <h3>Client-side artifact export</h3>
                     </div>
                     <div class="report-actions">
-                      <select id="report-format-select" aria-label="Export format">
-                        <option value="markdown">Markdown (.md)</option>
-                        <option value="json">Summary JSON (.json)</option>
+                      <select id="report-format-select" aria-label="Report type">
+                        <option value="executive">Executive Report (.md)</option>
+                        <option value="technical" selected>Technical Report (.md)</option>
+                        <option value="json">Structured Security Report (.json)</option>
                       </select>
-                      <button id="copy-report-btn" class="btn btn-secondary btn-sm" type="button">Copy</button>
-                      <button id="download-report-btn" class="btn btn-primary btn-sm" type="button">Download</button>
+                      <button id="copy-report-btn" class="btn btn-secondary btn-sm" type="button" disabled>Copy</button>
+                      <button id="download-report-btn" class="btn btn-primary btn-sm" type="button" disabled>Download</button>
                     </div>
                   </div>
-                  <p class="muted-copy">Generated in-browser from the currently loaded artifact. Nothing is uploaded.</p>
-                  <pre id="report-preview" class="code-preview"></pre>
+                  <p class="muted-copy">Generated locally from the currently loaded artifact. Preview, copy and download do not upload scan content.</p>
+                  <p id="report-preview-meta" class="report-preview-meta" role="status" aria-live="polite">Load an artifact to generate a report preview.</p>
+                  <pre id="report-preview" class="code-preview" tabindex="0" aria-label="Generated report preview" aria-describedby="report-preview-meta"></pre>
                 </article>
 
                 <article class="glass-card panel-padded">
@@ -702,10 +951,10 @@
                   <span class="status-badge status-pass">ENFORCED</span>
                 </div>
                 <ul class="security-facts">
-                  <li><code>connect-src 'none'</code> blocks all <code>fetch</code>, <code>XHR</code>, and WebSocket requests.</li>
+                  <li><code>connect-src 'self'</code> allows requests only to the same-origin local RECONMIND server; external domains remain blocked.</li>
                   <li><code>default-src 'self'</code> forbids external CDNs, scripts, and remote assets.</li>
                   <li>All untrusted JSON strings are rendered via <code>textContent</code> without HTML injection.</li>
-                  <li>No active network scanning, shell execution, or artifact uploading is possible.</li>
+                  <li>Browser-only preview works offline; saving sends artifacts only to your local SQLite store (<code>data/reconmind.sqlite3</code>).</li>
                 </ul>
               </article>
 
@@ -734,20 +983,20 @@
                   </div>
                   <div class="planned-item">
                     <div class="planned-item-head">
-                      <strong>Provider-Neutral AI Summarization</strong>
+                      <strong>Local AI Runtime</strong>
                       <span class="planned-badge">PLANNED</span>
                     </div>
-                    <p>Typed contracts exist in <code>reconmind.ai</code>; no external AI adapters are active in this build.</p>
+                    <p>A local inference runtime is not connected in this build. The planned private-analysis path is intended to process scan evidence locally without sending it to an external AI provider.</p>
                   </div>
                 </div>
               </article>
             </div>
           </section>
 
-          <section id="no-artifact-view-notice" class="glass-card panel-padded no-artifact-notice" hidden>
-            <p class="eyebrow">NO ARTIFACT LOADED</p>
-            <h3>Load a JSON artifact to inspect this module</h3>
-            <p class="muted-copy">Choose a local Nmap scan JSON or RECONMIND summary JSON file above, or return to Overview.</p>
+          <section id="no-artifact-view-notice" class="glass-card panel-padded no-artifact-notice" aria-labelledby="no-artifact-title" hidden>
+            <p class="eyebrow">SCAN REQUIRED</p>
+            <h3 id="no-artifact-title">Load a scan to inspect this module</h3>
+            <p id="no-artifact-description" class="muted-copy" aria-live="polite" aria-atomic="true">Import an authorized Nmap scan JSON or RECONMIND summary JSON, or return to Overview to load a saved scan.</p>
             <div class="notice-actions">
               <label class="btn btn-primary btn-sm" for="scan-file">Choose JSON artifact</label>
               <button class="btn btn-secondary btn-sm" type="button" data-jump-view="overview">Back to Overview</button>

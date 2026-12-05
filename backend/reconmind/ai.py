@@ -19,6 +19,7 @@ class AIAnalysisResponse:
     summary: str
     observations: tuple[str, ...]
     limitations: tuple[str, ...]
+    recommendations: tuple[str, ...] = ()
 
 
 class AnalysisProvider(Protocol):
@@ -60,6 +61,8 @@ def run_analysis_provider(
         or not all(isinstance(item, str) for item in response.observations)
         or not isinstance(response.limitations, tuple)
         or not all(isinstance(item, str) for item in response.limitations)
+        or not isinstance(response.recommendations, tuple)
+        or not all(isinstance(item, str) for item in response.recommendations)
     ):
         raise ValueError("Analysis provider observations and limitations must be text tuples")
     return response

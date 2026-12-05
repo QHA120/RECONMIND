@@ -197,6 +197,26 @@ def _build_parser() -> argparse.ArgumentParser:
         "--database", default="data/reconmind.sqlite3", help="SQLite database path"
     )
 
+    serve_parser = subparsers.add_parser(
+        "serve", help="Start the local RECONMIND dashboard and read/history API server"
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="Bind host (default: 127.0.0.1)",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=_positive_port,
+        default=8765,
+        help="Bind port (default: 8765)",
+    )
+    serve_parser.add_argument(
+        "--database",
+        default="data/reconmind.sqlite3",
+        help="SQLite database path (default: data/reconmind.sqlite3)",
+    )
+
     return parser
 
 
@@ -357,6 +377,26 @@ def main(argv: list[str] | None = None) -> int:
             LOGGER.error("scan_store_failed error=%s", exc)
             print(f"Error: {exc}", file=sys.stderr)
             return 2
+        return 0
+
+    if args.command == "serve":
+        import uvicorn
+
+        from reconmind.api import create_app
+
+        database_path = Path(args.database)
+        LOGGER.info(
+            "serve_started host=%s port=%s database=%s",
+            args.host,
+            args.port,
+            database_path,
+        )
+        uvicorn.run(
+            create_app(database_path=database_path),
+            host=args.host,
+            port=args.port,
+            log_level=args.log_level.lower(),
+        )
         return 0
 
     parser.print_help()

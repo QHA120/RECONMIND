@@ -6,6 +6,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from defusedxml import ElementTree as SafeET
+from defusedxml.common import DefusedXmlException
+
+MAX_XML_BYTES = 10 * 1024 * 1024  # 10 MB
+
 
 class NmapImportError(Exception):
     """Base import error."""
@@ -43,6 +48,16 @@ def _require_xml_input(input_path: Path) -> Path:
         raise UnsupportedInputError(
             f"Unsupported input file type for {input_path.name}; expected .xml"
         )
+
+    try:
+        if input_path.stat().st_size > MAX_XML_BYTES:
+            raise InputValidationError(
+                f"XML input exceeds the maximum allowed size of "
+                f"{MAX_XML_BYTES // (1024 * 1024)} MB."
+            )
+    except OSError as exc:
+        raise InputValidationError("Could not inspect the XML input file.") from exc
+
     return input_path
 
 
@@ -50,9 +65,16 @@ def parse_nmap_xml(input_path: Path) -> ImportResult:
     input_path = _require_xml_input(input_path)
 
     try:
-        tree = ET.parse(input_path)
-    except ET.ParseError as exc:
-        raise MalformedXMLError(f"Malformed XML in {input_path}: {exc}") from exc
+        tree = SafeET.parse(
+            input_path,
+            forbid_dtd=False,
+            forbid_entities=True,
+            forbid_external=True,
+        )
+    except (ET.ParseError, DefusedXmlException) as exc:
+        raise MalformedXMLError(
+            f"Malformed or unsafe XML in {input_path.name}: {exc}"
+        ) from exc
 
     root = tree.getroot()
     if root.tag != "nmaprun":
@@ -151,7 +173,7 @@ def parse_nmap_xml(input_path: Path) -> ImportResult:
         "hosts": hosts,
         "source": {
             "type": "nmap_xml",
-            "input_path": str(input_path),
+            "input_path": input_path.name,
             "imported_at": datetime.now(timezone.utc).isoformat(),
             "evidence": {
                 "root_tag": root.tag,
