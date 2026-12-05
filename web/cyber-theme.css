@@ -104,9 +104,17 @@ body.cyber-fx-scanlines::after {
 .filter-grid input:focus-visible,
 .filter-grid select:focus-visible,
 .services-toolbar input:focus-visible,
-.services-toolbar select:focus-visible {
+.services-toolbar select:focus-visible,
+#report-format-select:focus-visible,
+.report-actions button:focus-visible,
+#report-preview:focus-visible {
   outline: 2px solid var(--cyber-cyan);
   outline-offset: 2px;
+}
+
+#report-preview {
+  font-family: var(--cyber-font-mono);
+  border-color: var(--cyber-border);
 }
 
 .brand-mark {
