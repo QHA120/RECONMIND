@@ -4,8 +4,12 @@ import json
 import os
 from typing import Any
 
-from google import genai
-from google.genai import types
+try:
+    from google import genai
+    from google.genai import types
+except ImportError:  # pragma: no cover - optional dependency
+    genai = None
+    types = None
 from pydantic import BaseModel, ValidationError
 
 from reconmind.ai import AIAnalysisRequest, AIAnalysisResponse
@@ -68,6 +72,11 @@ class GeminiProvider:
 
         self.model = model.strip() or DEFAULT_MODEL
         self._owns_client = client is None
+
+        if client is None and (genai is None or types is None):
+            raise GeminiProviderError(
+                "google-genai is not installed. Install the 'gemini' extra to use Google Gemini."
+            )
 
         self._client = client or genai.Client(
             api_key=api_key,
