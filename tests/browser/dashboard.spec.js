@@ -213,4 +213,37 @@ test.describe("RECONMIND local browser regression", () => {
     await expect(page.locator(".graph-text-section").first()).toContainText("Nodes (200 of 1,040)");
   });
 
+  test("progressively paginates large host and service views while keeping DOM bounded", async ({ page }) => {
+    const pageErrors = [];
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+
+    await page.goto("/");
+    await uploadJson(page, "large-inventory.json", makeGraphArtifact(260));
+    await expect(page.locator("#load-status")).toContainText("Loaded large-inventory.json", {
+      timeout: 20_000,
+    });
+
+    await page.locator('[data-view="hosts"]').click();
+    const hostCards = page.locator("#host-list .host-card");
+    await expect(hostCards).toHaveCount(40);
+    await expect(page.locator("#filter-status")).toContainText("Showing 40 of 260 matching hosts");
+
+    await page.getByRole("button", { name: "Show 40 more hosts" }).click();
+    await expect(hostCards).toHaveCount(80);
+    await expect(page.locator("#filter-status")).toContainText("Showing 80 of 260 matching hosts");
+
+    await page.locator('[data-view="services"]').click();
+    const serviceRows = page.locator("#services-table-body > tr:has(td:nth-child(2))");
+    await expect(serviceRows).toHaveCount(100);
+
+    await page.getByRole("button", { name: "Show 100 more endpoints" }).click();
+    await expect(serviceRows).toHaveCount(200);
+
+    await page.locator('[data-view="graph"]').click();
+    await expect(page.locator("#network-graph-svg .graph-node")).toHaveCount(600);
+    await expect(page.locator("#graph-render-more")).toHaveText("Render next 440 nodes");
+
+    expect(pageErrors).toEqual([]);
+  });
+
 });

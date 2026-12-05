@@ -3,6 +3,8 @@ import { test, expect } from "@playwright/test";
 const BENCHMARK_SIZES = [100, 500, 1_000, 2_500];
 const INITIAL_GRAPH_NODE_LIMIT = 600;
 const GRAPH_NODE_BATCH_SIZE = 500;
+const HOST_CARD_BATCH_SIZE = 40;
+const SERVICE_ROW_BATCH_SIZE = 100;
 
 function makeGraphArtifact(hostCount) {
   return {
@@ -60,6 +62,7 @@ async function uploadArtifact(page, filename, artifact) {
 }
 
 test("benchmarks RECONMIND graph import and interaction at four artifact sizes", async ({ page }, testInfo) => {
+  test.setTimeout(240_000);
   const pageErrors = [];
   page.on("pageerror", (error) => pageErrors.push(error.message));
 
@@ -121,11 +124,16 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
       };
     }, importStartedAt);
 
+    const graphSwitchStart = await page.evaluate(() => performance.now());
     await page.locator('[data-view="graph"]').click();
     const svg = page.locator("#network-graph-svg");
     const svgNodes = svg.locator(".graph-node");
     const initiallyVisibleNodes = Math.min(expected.nodes, INITIAL_GRAPH_NODE_LIMIT);
     await expect(svgNodes).toHaveCount(initiallyVisibleNodes, { timeout: 30_000 });
+    const graphInitialRenderMs = await page.evaluate(
+      (startTime) => Number((performance.now() - startTime).toFixed(1)),
+      graphSwitchStart,
+    );
 
     const graphStatus = await page.locator("#graph-render-status").innerText();
     if (expected.nodes > INITIAL_GRAPH_NODE_LIMIT) {
@@ -153,14 +161,115 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
       );
     }
 
-    const firstNode = svg.locator(".graph-node").first();
+    const initialViewBox = await svg.getAttribute("viewBox");
+    const zoomStart = await page.evaluate(() => performance.now());
+    await page.locator("#graph-zoom-in").click();
+    await expect.poll(() => svg.getAttribute("viewBox")).not.toBe(initialViewBox);
+    const graphZoomUpdateMs = await page.evaluate(
+      (startTime) => Number((performance.now() - startTime).toFixed(1)),
+      zoomStart,
+    );
+
+    await page.locator("#graph-reset").click();
+    await expect.poll(() => svg.getAttribute("viewBox")).toBe(initialViewBox);
+
+    const visibleNodeIndex = await page.evaluate(() => {
+      const svgEl = document.querySelector("#network-graph-svg");
+      if (!svgEl) return 0;
+      const rect = svgEl.getBoundingClientRect();
+      const nodes = Array.from(svgEl.querySelectorAll(".graph-node"));
+      const idx = nodes.findIndex((el) => {
+        const box = el.getBoundingClientRect();
+        const cx = box.left + box.width / 2;
+        const cy = box.top + box.height / 2;
+        return (
+          box.width > 0 &&
+          box.height > 0 &&
+          cx >= rect.left &&
+          cx <= rect.right &&
+          cy >= rect.top &&
+          cy <= rect.bottom
+        );
+      });
+      return idx >= 0 ? idx : 0;
+    });
+
+    const targetNode = svg.locator(".graph-node").nth(visibleNodeIndex);
+    await targetNode.scrollIntoViewIfNeeded();
     const selectionStart = await page.evaluate(() => performance.now());
-    await firstNode.click();
-    await expect(firstNode).toHaveAttribute("aria-pressed", "true");
+    await targetNode.click();
+    await expect(targetNode).toHaveAttribute("aria-pressed", "true");
     const selectionUpdateMs = await page.evaluate(
       (startTime) => Number((performance.now() - startTime).toFixed(1)),
       selectionStart,
     );
+
+    const expectedInitialHosts = Math.min(hostCount, HOST_CARD_BATCH_SIZE);
+    const hostsStart = await page.evaluate(() => performance.now());
+    await page.locator('[data-view="hosts"]').click();
+    const hostCards = page.locator("#host-list .host-card");
+    await expect(hostCards).toHaveCount(expectedInitialHosts, { timeout: 30_000 });
+    const hostsViewRenderMs = await page.evaluate(
+      (startTime) => Number((performance.now() - startTime).toFixed(1)),
+      hostsStart,
+    );
+
+    let hostsNextBatchMs = null;
+    if (hostCount > expectedInitialHosts) {
+      const hostBatchIncrement = Math.min(
+        HOST_CARD_BATCH_SIZE,
+        hostCount - expectedInitialHosts,
+      );
+      const hostsBatchStart = await page.evaluate(() => performance.now());
+      await page.getByRole("button", {
+        name: `Show ${hostBatchIncrement.toLocaleString()} more hosts`,
+      }).click();
+      await expect(hostCards).toHaveCount(expectedInitialHosts + hostBatchIncrement, {
+        timeout: 30_000,
+      });
+      hostsNextBatchMs = await page.evaluate(
+        (startTime) => Number((performance.now() - startTime).toFixed(1)),
+        hostsBatchStart,
+      );
+    }
+
+    const totalServices = hostCount * 2;
+    const expectedInitialServices = Math.min(totalServices, SERVICE_ROW_BATCH_SIZE);
+    const servicesStart = await page.evaluate(() => performance.now());
+    await page.locator('[data-view="services"]').click();
+    const serviceRows = page.locator("#services-table-body > tr:has(td:nth-child(2))");
+    await expect(serviceRows).toHaveCount(expectedInitialServices, { timeout: 30_000 });
+    const servicesViewRenderMs = await page.evaluate(
+      (startTime) => Number((performance.now() - startTime).toFixed(1)),
+      servicesStart,
+    );
+
+    let servicesNextBatchMs = null;
+    if (totalServices > expectedInitialServices) {
+      const serviceBatchIncrement = Math.min(
+        SERVICE_ROW_BATCH_SIZE,
+        totalServices - expectedInitialServices,
+      );
+      const servicesBatchStart = await page.evaluate(() => performance.now());
+      await page.getByRole("button", {
+        name: `Show ${serviceBatchIncrement.toLocaleString()} more endpoints`,
+      }).click();
+      await expect(serviceRows).toHaveCount(
+        expectedInitialServices + serviceBatchIncrement,
+        { timeout: 30_000 },
+      );
+      servicesNextBatchMs = await page.evaluate(
+        (startTime) => Number((performance.now() - startTime).toFixed(1)),
+        servicesBatchStart,
+      );
+    }
+
+    const postMetrics = await page.evaluate(() => ({
+      jsHeapUsedBytes: Number.isFinite(performance.memory?.usedJSHeapSize)
+        ? performance.memory.usedJSHeapSize
+        : null,
+      domElementCount: document.querySelectorAll("*").length,
+    }));
 
     const result = {
       hosts: hostCount,
@@ -172,12 +281,22 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
       longestLongTaskMs: importMetrics.longestTaskMs,
       totalLongTaskMs: importMetrics.totalLongTaskMs,
       graphNodesInitiallyRendered: initiallyVisibleNodes,
+      graphInitialRenderMs,
       nextBatchRenderMs: batchRenderMs,
+      graphZoomUpdateMs,
       nodeSelectionUpdateMs: selectionUpdateMs,
+      hostsViewRenderMs,
+      hostsNextBatchMs,
+      servicesViewRenderMs,
+      servicesNextBatchMs,
       browserHeapUsedMiB: importMetrics.jsHeapUsedBytes === null
         ? null
         : Number((importMetrics.jsHeapUsedBytes / (1024 * 1024)).toFixed(1)),
+      postInteractionHeapMiB: postMetrics.jsHeapUsedBytes === null
+        ? null
+        : Number((postMetrics.jsHeapUsedBytes / (1024 * 1024)).toFixed(1)),
       documentElementCount: importMetrics.domElementCount,
+      postInteractionDomCount: postMetrics.domElementCount,
     };
     results.push(result);
     console.log(`GRAPH_BENCHMARK ${JSON.stringify(result)}`);
