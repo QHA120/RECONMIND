@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 
 from reconmind import __version__
 from reconmind.ai import build_ai_analysis_request, run_analysis_provider
+from reconmind.core.errors import APIv1Error
 from reconmind.gemini_provider import GeminiProvider, GeminiProviderError
 from reconmind.openrouter_provider import OpenRouterProvider, OpenRouterProviderError
 from reconmind.storage import (
@@ -411,6 +412,10 @@ def create_app(
     )
     fastapi_app.state.mode = selected_mode
     fastapi_app.state.cloud_runtime = None
+
+    @fastapi_app.exception_handler(APIv1Error)
+    async def handle_api_v1_error(request: Request, exc: APIv1Error):
+        return exc.to_response()
     @fastapi_app.middleware("http")
     async def add_security_headers(request: Request, call_next):
         response: Response = await call_next(request)
@@ -424,9 +429,11 @@ def create_app(
     if selected_mode == "cloud":
         from reconmind.cloud_api import create_cloud_auth_router
         from reconmind.cloud_data_api import create_cloud_data_router
+        from reconmind.v1 import create_v1_router
 
         fastapi_app.include_router(create_cloud_auth_router())
         fastapi_app.include_router(create_cloud_data_router())
+        fastapi_app.include_router(create_v1_router())
 
         if static_dir.is_dir():
             fastapi_app.mount(

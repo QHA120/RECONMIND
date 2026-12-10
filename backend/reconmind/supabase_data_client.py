@@ -11,7 +11,18 @@ _ALLOWED_TABLES = frozenset({
     "reconmind_ai_analyses",
 })
 
+_ALLOWED_ORG_TABLES = frozenset({
+    "organizations",
+    "memberships",
+    "projects",
+    "subscriptions",
+    "usage_counters",
+    "audit_log",
+})
+
 _ALLOWED_METHODS = frozenset({"GET", "POST"})
+_ALLOWED_ORG_METHODS = frozenset({"GET", "POST", "PATCH", "DELETE"})
+_ALLOWED_RPCS = frozenset({"create_organization_with_admin"})
 
 
 class SupabaseDataAPIUnavailable(Exception):
@@ -33,6 +44,17 @@ class SupabaseDataAPIError(Exception):
             f"Supabase Data API rejected the request "
             f"(HTTP {status_code}, code {safe_code})."
         )
+
+
+def _validate_access_token(access_token: str) -> None:
+    if (
+        not isinstance(access_token, str)
+        or not access_token
+        or access_token != access_token.strip()
+        or len(access_token) > 16_384
+        or any(ord(char) < 33 or ord(char) > 126 for char in access_token)
+    ):
+        raise ValueError("User access token is missing or invalid.")
 
 
 class SupabaseDataAPIClient:
@@ -85,41 +107,17 @@ class SupabaseDataAPIClient:
         if self._owns_http_client:
             self._http.close()
 
-    def request(
+    def _execute(
         self,
         method: str,
-        table: str,
+        url: str,
         *,
         access_token: str,
         params: Mapping[str, str] | None = None,
         body: Mapping[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Send one authenticated request to an allow-listed data table."""
-
-        method = method.upper()
-
-        if method not in _ALLOWED_METHODS:
-            raise ValueError("Unsupported Supabase Data API method.")
-
-        if table not in _ALLOWED_TABLES:
-            raise ValueError("Supabase Data API table is not allow-listed.")
-
-        if (
-            not isinstance(access_token, str)
-            or not access_token
-            or access_token != access_token.strip()
-            or len(access_token) > 16_384
-            or any(ord(char) < 33 or ord(char) > 126 for char in access_token)
-        ):
-            raise ValueError("User access token is missing or invalid.")
-
-        if method == "GET" and body is not None:
-            raise ValueError("GET requests cannot contain a body.")
-
-        if method == "POST" and (
-            not isinstance(body, Mapping) or not body
-        ):
-            raise ValueError("POST requests require a non-empty JSON object.")
+        extra_headers: Mapping[str, str] | None = None,
+    ) -> Any:
+        _validate_access_token(access_token)
 
         if params is not None and (
             not isinstance(params, Mapping)
@@ -137,14 +135,17 @@ class SupabaseDataAPIClient:
             "Accept": "application/json",
         }
 
+        if extra_headers:
+            headers.update(extra_headers)
+
         if body is not None:
             headers["Content-Type"] = "application/json"
-            headers["Prefer"] = "return=representation"
+            headers.setdefault("Prefer", "return=representation")
 
         try:
             response = self._http.request(
                 method,
-                f"{self.rest_url}/{table}",
+                url,
                 params=dict(params) if params is not None else None,
                 json=dict(body) if body is not None else None,
                 headers=headers,
@@ -165,10 +166,7 @@ class SupabaseDataAPIClient:
                 error_payload = response.json()
                 if isinstance(error_payload, dict):
                     raw_code = error_payload.get("code")
-                    if (
-                        isinstance(raw_code, str)
-                        and len(raw_code) <= 64
-                    ):
+                    if isinstance(raw_code, str) and len(raw_code) <= 64:
                         code = raw_code
             except ValueError:
                 pass
@@ -182,18 +180,116 @@ class SupabaseDataAPIClient:
             raise SupabaseDataAPIError(response.status_code, code)
 
         try:
-            payload = response.json()
+            return response.json()
         except ValueError:
             raise SupabaseDataAPIUnavailable(
                 "Supabase Data API returned invalid JSON."
             ) from None
 
-        if (
-            not isinstance(payload, list)
-            or any(not isinstance(row, dict) for row in payload)
+    def request(
+        self,
+        method: str,
+        table: str,
+        *,
+        access_token: str,
+        params: Mapping[str, str] | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Send one authenticated request to an allow-listed legacy data table."""
+        method = method.upper()
+
+        if method not in _ALLOWED_METHODS:
+            raise ValueError("Unsupported Supabase Data API method.")
+
+        if table not in _ALLOWED_TABLES:
+            raise ValueError("Supabase Data API table is not allow-listed.")
+
+        if method == "GET" and body is not None:
+            raise ValueError("GET requests cannot contain a body.")
+
+        if method == "POST" and (not isinstance(body, Mapping) or not body):
+            raise ValueError("POST requests require a non-empty JSON object.")
+
+        payload = self._execute(
+            method,
+            f"{self.rest_url}/{table}",
+            access_token=access_token,
+            params=params,
+            body=body,
+        )
+
+        if not isinstance(payload, list) or any(
+            not isinstance(row, dict) for row in payload
         ):
             raise SupabaseDataAPIUnavailable(
                 "Supabase Data API returned an unexpected response."
             )
 
         return payload
+
+    def org_request(
+        self,
+        method: str,
+        table: str,
+        *,
+        access_token: str,
+        params: Mapping[str, str] | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Send an RLS-enforced request to an organization-scoped table."""
+        method = method.upper()
+
+        if method not in _ALLOWED_ORG_METHODS:
+            raise ValueError("Unsupported Supabase organization API method.")
+
+        if table not in _ALLOWED_ORG_TABLES:
+            raise ValueError("Supabase organization table is not allow-listed.")
+
+        if method in {"GET", "DELETE"} and body is not None:
+            raise ValueError(f"{method} requests cannot contain a body.")
+
+        if method in {"POST", "PATCH"} and (
+            not isinstance(body, Mapping) or not body
+        ):
+            raise ValueError(f"{method} requests require a non-empty JSON object.")
+
+        extra_headers = {"Prefer": "return=representation"} if method == "DELETE" else None
+        payload = self._execute(
+            method,
+            f"{self.rest_url}/{table}",
+            access_token=access_token,
+            params=params,
+            body=body,
+            extra_headers=extra_headers,
+        )
+
+        if not isinstance(payload, list) or any(
+            not isinstance(row, dict) for row in payload
+        ):
+            raise SupabaseDataAPIUnavailable(
+                "Supabase Data API returned an unexpected response."
+            )
+
+        return payload
+
+    def rpc(
+        self,
+        function_name: str,
+        *,
+        access_token: str,
+        body: Mapping[str, Any] | None = None,
+    ) -> Any:
+        """Invoke an allow-listed PostgREST RPC under the caller's JWT."""
+        if function_name not in _ALLOWED_RPCS:
+            raise ValueError("Supabase RPC function is not allow-listed.")
+
+        return self._execute(
+            "POST",
+            f"{self.rest_url}/rpc/{function_name}",
+            access_token=access_token,
+            body=body or {},
+            extra_headers={
+                "Accept-Profile": "reconmind_private",
+                "Content-Profile": "reconmind_private",
+            },
+        )
