@@ -292,6 +292,7 @@ function applyModeBranding() {
     els.brandVersion.textContent = "2.0 LOCAL";
     els.boundaryTitle.textContent = "Local-Only Boundary";
     els.historyTitle.textContent = "Stored local scans";
+    updateCloudAccountUi(null);
     return;
   }
 
@@ -381,11 +382,24 @@ function updateAuthModeUi() {
 }
 
 function updateCloudAccountUi(user) {
-  els.cloudUserEmail.textContent =
-    typeof user?.email === "string" ? user.email : "Cloud account";
+  if (!state.cloudMode) {
+    els.cloudUserEmail.textContent = "OP // LOCAL-SQLITE";
+    if (els.cloudLogout) {
+      els.cloudLogout.hidden = true;
+    }
+    els.cloudAccount.hidden = false;
+    return;
+  }
 
-  els.cloudAccount.hidden =
-    !state.cloudMode || !state.isAuthenticated;
+  if (els.cloudLogout) {
+    els.cloudLogout.hidden = false;
+  }
+  els.cloudUserEmail.textContent =
+    typeof user?.email === "string" && user.email.trim()
+      ? user.email.trim()
+      : "Cloud account";
+
+  els.cloudAccount.hidden = !state.isAuthenticated;
 }
 
 function handleCloudLoggedOut(message = "") {
@@ -4052,7 +4066,7 @@ async function refreshScanHistory() {
       state.csrfToken = null;
 
       els.authScreen.hidden = true;
-      els.cloudAccount.hidden = true;
+      updateCloudAccountUi(null);
       document.body.classList.remove("cloud-auth-locked");
     }
 

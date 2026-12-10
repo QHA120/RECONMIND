@@ -381,9 +381,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "serve":
         import uvicorn
+        from dotenv import load_dotenv
 
         from reconmind.api import create_app
 
+        load_dotenv(Path(".env"))
         database_path = Path(args.database)
         LOGGER.info(
             "serve_started host=%s port=%s database=%s",
