@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues burpVersion="2024.11">
+  <issue>
+    <name>SQL injection</name>
+    <host ip="203.0.113.50">https://portal.example.com</host>
+    <path>/api/orders?id=1</path>
+    <severity>High</severity>
+    <issueDetail>Parameter id appears vulnerable to time-based SQL injection.</issueDetail>
+  </issue>
+</issues>

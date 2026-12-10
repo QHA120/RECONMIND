@@ -1,0 +1,12 @@
+{
+  "scan_metadata": {"source_type": "reconmind_summary"},
+  "hosts": [
+    {
+      "addresses": ["10.0.4.50"],
+      "hostnames": ["admin01.example.com"],
+      "open_services": [
+        {"port": 3389, "protocol": "tcp", "service_name": "ms-wbt-server", "product": "Microsoft Terminal Services"}
+      ]
+    }
+  ]
+}

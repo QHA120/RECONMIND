@@ -18,6 +18,11 @@ _ALLOWED_ORG_TABLES = frozenset({
     "subscriptions",
     "usage_counters",
     "audit_log",
+    "scans",
+    "import_jobs",
+    "assets",
+    "findings",
+    "finding_events",
 })
 
 _ALLOWED_METHODS = frozenset({"GET", "POST"})

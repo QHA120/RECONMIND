@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<NessusClientData_v2>
+  <Report name="Internal Audit">
+    <ReportHost name="10.0.4.20">
+      <HostProperties>
+        <tag name="host-ip">10.0.4.20</tag>
+        <tag name="host-fqdn">app01.example.com</tag>
+        <tag name="operating-system">Ubuntu 22.04</tag>
+      </HostProperties>
+      <ReportItem port="443" svc_name="www" protocol="tcp" severity="3" pluginID="1001" pluginName="TLS 1.0 Enabled">
+        <synopsis>The remote service supports deprecated TLS 1.0.</synopsis>
+        <cve>CVE-2011-3389</cve>
+        <cvss3_base_score>7.4</cvss3_base_score>
+        <plugin_output>TLSv1.0 handshake succeeded on 443/tcp.</plugin_output>
+      </ReportItem>
+      <ReportItem port="445" svc_name="cifs" protocol="tcp" severity="4" pluginID="1002" pluginName="SMB Signing Disabled">
+        <synopsis>SMB signing is not required on the remote host.</synopsis>
+        <cvss3_base_score>9.1</cvss3_base_score>
+      </ReportItem>
+    </ReportHost>
+  </Report>
+</NessusClientData_v2>

@@ -246,3 +246,13 @@ Use RECONMIND only against localhost, the private VirtualBox lab, or systems for
 8. Passive artifact validation (available; no active probes)
 9. Evidence and reporting (available)
 10. Security hardening and portfolio demonstration (CLI workflow and automated checks available)
+
+
+## Multi-Tenant & Multi-Scanner Workspace (API v1)
+
+In addition to the local CLI and single-user viewer, RECONMIND provides org-scoped `/api/v1` endpoints backed by PostgreSQL Row-Level Security (RLS):
+
+- **Organizations & Projects:** `POST/GET /api/v1/orgs`, `PATCH /api/v1/orgs/{id}/settings`, `GET/POST /api/v1/projects`, `DELETE /api/v1/orgs/{id}/data`
+- **Universal Scan Ingestion:** `POST /api/v1/scans/upload` (supports Nmap XML/JSON, Nessus `.nessus`, OpenVAS XML, Burp Suite XML, Nuclei JSONL, Trivy JSON, and RECONMIND JSON up to 50 MB with SHA-256 idempotency and job tracking via `GET /api/v1/jobs/{id}`)
+- **Asset Inventory & Drift Timeline:** `GET/PATCH /api/v1/assets`, `POST /api/v1/assets/bulk`, `GET /api/v1/assets/{id}/timeline`
+- **Prioritized Findings Triage:** `GET/PATCH /api/v1/findings`, `POST /api/v1/findings/bulk` with deterministic `0–100` priority scoring

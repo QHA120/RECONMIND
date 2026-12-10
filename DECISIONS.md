@@ -19,3 +19,15 @@
 
 4. **Standardized Error Envelope**
    - All `/api/v1` errors return `{"error": {"code": "<machine_code>", "message": "<human_message>"}}`, including HTTP `402` (`plan_limit`) when plan quotas or feature gates are reached.
+
+
+## Phase 1 — Universal Importers, Shared Pipeline & Asset Inventory
+
+1. **Content-Based Format Detection & Parser Hardening (`backend/reconmind/importers/detect.py`)**
+   - Formats are detected strictly from byte/XML/JSON structure rather than file extensions, supporting Nmap XML, Nessus `.nessus`, OpenVAS/GVM XML, Burp Suite XML, Nuclei JSONL, Trivy JSON, Nmap JSON, and RECONMIND summary JSON.
+   - Uploads are capped at 50 MB (`HTTP 413`), compressed archives (`zip`, `gzip`, `7z`, `rar`, `tar`, `xz`) and binary payloads are rejected before parsing, and all XML inputs are parsed via `defusedxml` with `forbid_dtd=True`, `forbid_entities=True`, `forbid_external=True`, and element/depth bounds.
+
+2. **Idempotency, Asset Merging & Drift Lifecycle (`backend/reconmind/importers/pipeline.py`)**
+   - `public.scans` enforces `UNIQUE (org_id, project_id, file_hash)` (`sha256` of raw upload bytes); re-uploading an identical artifact returns `HTTP 200` with `duplicate: true` and does not create duplicate findings or consume additional monthly scan quota.
+   - Hosts merge into `public.assets` by `ip` first and `hostname` second; port additions/removals emit `port_opened` and `port_closed` rows in `public.finding_events`.
+   - Findings deduplicate by deterministic `sha256(org_id | asset_identity | protocol | port | title_or_primary_cve)` and transition across `new`, `persisting`, `fixed`, `regressed`, and `not_seen` without overwriting `accepted_risk` or `false_positive` dispositions.

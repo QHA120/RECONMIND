@@ -1,0 +1,22 @@
+{
+  "SchemaVersion": 2,
+  "CreatedAt": "2026-12-10T12:00:00Z",
+  "ArtifactName": "ghcr.io/acme/api:1.4.2",
+  "Metadata": {"OS": {"Family": "debian", "Name": "12"}},
+  "Results": [
+    {
+      "Target": "ghcr.io/acme/api:1.4.2 (debian 12)",
+      "Vulnerabilities": [
+        {
+          "VulnerabilityID": "CVE-2024-3094",
+          "PkgName": "xz-utils",
+          "InstalledVersion": "5.6.0",
+          "FixedVersion": "5.6.1",
+          "Title": "Malicious code in xz-utils",
+          "Severity": "CRITICAL",
+          "CVSS": {"nvd": {"V3Score": 10.0}}
+        }
+      ]
+    }
+  ]
+}

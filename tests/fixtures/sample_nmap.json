@@ -1,0 +1,18 @@
+{
+  "scan": {"scanner": "nmap", "version": "7.95"},
+  "hosts": [
+    {
+      "status": "up",
+      "addresses": [{"address": "10.0.4.40", "type": "ipv4"}],
+      "hostnames": [{"name": "cache01.example.com", "type": "PTR"}],
+      "ports": [
+        {
+          "port": 6379,
+          "protocol": "tcp",
+          "state": "open",
+          "service": {"name": "redis", "product": "Redis", "version": "7.0.11"}
+        }
+      ]
+    }
+  ]
+}

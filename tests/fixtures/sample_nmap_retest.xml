@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nmaprun scanner="nmap" args="nmap -sV 10.0.4.12" start="1733890000" version="7.95">
+  <host>
+    <status state="up" reason="syn-ack"/>
+    <address addr="10.0.4.12" addrtype="ipv4"/>
+    <hostnames><hostname name="db01.example.com" type="PTR"/></hostnames>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open" reason="syn-ack"/>
+        <service name="ssh" product="OpenSSH" version="8.9p1"/>
+      </port>
+    </ports>
+  </host>
+</nmaprun>
