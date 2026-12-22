@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import Request, status
 
-from reconmind.core.auth import AuthenticatedCaller, get_cloud_runtime
+from reconmind.core.auth import AuthenticatedCaller, get_cloud_runtime, is_local_mode
 from reconmind.core.errors import APIv1Error, plan_limit_error
 from reconmind.supabase_data_client import (
     SupabaseDataAPIError,
@@ -77,13 +77,19 @@ def require_org_context(
 
     header_org_id = request.headers.get("x-org-id", "").strip()
     if not header_org_id:
-        raise APIv1Error(
-            status.HTTP_400_BAD_REQUEST,
-            "missing_org_header",
-            "X-Org-Id header is required.",
-        )
-
-    org_id = parse_uuid_str(header_org_id, field_name="X-Org-Id")
+        if is_local_mode(request):
+            if expected_org_id is not None:
+                org_id = parse_uuid_str(expected_org_id, field_name="org_id")
+            else:
+                org_id = request.app.state.local_runtime.data_client.ensure_default_org_id()
+        else:
+            raise APIv1Error(
+                status.HTTP_400_BAD_REQUEST,
+                "missing_org_header",
+                "X-Org-Id header is required.",
+            )
+    else:
+        org_id = parse_uuid_str(header_org_id, field_name="X-Org-Id")
 
     if expected_org_id is not None:
         normalized_expected = parse_uuid_str(expected_org_id, field_name="org_id")

@@ -55,19 +55,37 @@ class AuthenticatedCaller:
     access_token: str = field(repr=False)
 
 
+def is_local_mode(request: Request) -> bool:
+    return (
+        getattr(request.app.state, "mode", None) == "local"
+        and getattr(request.app.state, "local_runtime", None) is not None
+    )
+
+
 def get_cloud_runtime(request: Request):
     runtime = getattr(request.app.state, "cloud_runtime", None)
-    if runtime is None:
-        raise APIv1Error(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            "service_unavailable",
-            "Cloud services are unavailable.",
-        )
-    return runtime
+    if runtime is not None:
+        return runtime
+    if is_local_mode(request):
+        return request.app.state.local_runtime
+    raise APIv1Error(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "service_unavailable",
+        "Cloud services are unavailable.",
+    )
 
 
 def require_authenticated_caller(request: Request) -> AuthenticatedCaller:
-    """Verify Authorization: Bearer <Supabase JWT> (or active cloud session)."""
+    """Verify Authorization: Bearer <Supabase JWT> (or return local OSS caller)."""
+    if is_local_mode(request):
+        from reconmind.sqlite_data_client import LOCAL_USER_EMAIL, LOCAL_USER_ID
+
+        return AuthenticatedCaller(
+            user_id=LOCAL_USER_ID,
+            email=LOCAL_USER_EMAIL,
+            access_token="local-session",
+        )
+
     runtime = get_cloud_runtime(request)
 
     auth_header = request.headers.get("authorization", "")
