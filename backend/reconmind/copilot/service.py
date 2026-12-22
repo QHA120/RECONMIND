@@ -118,7 +118,7 @@ class _OpenRouterCopilotWrapper:
             os.environ.get("RECONMIND_OPENROUTER_MODEL")
             or os.environ.get("OPENROUTER_MODEL")
             or os.environ.get("RECONMIND_AI_MODEL")
-            or "openrouter/auto"
+            or "openrouter/free"
         ).strip()
         base_url = os.environ.get(
             "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"

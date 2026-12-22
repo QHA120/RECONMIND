@@ -412,6 +412,7 @@ def create_app(
     )
     fastapi_app.state.mode = selected_mode
     fastapi_app.state.cloud_runtime = None
+    fastapi_app.state.local_runtime = None
 
     @fastapi_app.exception_handler(APIv1Error)
     async def handle_api_v1_error(request: Request, exc: APIv1Error):
@@ -423,9 +424,10 @@ def create_app(
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        response.headers["Strict-Transport-Security"] = (
-            "max-age=63072000; includeSubDomains; preload"
-        )
+        if selected_mode == "cloud":
+            response.headers["Strict-Transport-Security"] = (
+                "max-age=63072000; includeSubDomains; preload"
+            )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -447,6 +449,12 @@ def create_app(
             )
 
         return fastapi_app
+
+    from reconmind.sqlite_data_client import LocalRuntime
+    from reconmind.v1 import create_v1_router
+
+    fastapi_app.state.local_runtime = LocalRuntime(db_path)
+    fastapi_app.include_router(create_v1_router())
 
     @fastapi_app.get("/api/health")
     def api_health() -> dict:
