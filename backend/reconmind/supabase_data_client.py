@@ -23,6 +23,7 @@ _ALLOWED_ORG_TABLES = frozenset({
     "assets",
     "findings",
     "finding_events",
+    "enrichment_cache",
 })
 
 _ALLOWED_METHODS = frozenset({"GET", "POST"})

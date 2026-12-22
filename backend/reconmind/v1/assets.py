@@ -11,7 +11,7 @@ from reconmind.core.audit import record_audit_event
 from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
 from reconmind.core.errors import APIv1Error
 from reconmind.core.org_context import parse_uuid_str, require_org_context
-from reconmind.scoring.priority import compute_priority_score
+from reconmind.scoring.priority import compute_priority_breakdown
 from reconmind.supabase_data_client import (
     SupabaseDataAPIError,
     SupabaseDataAPIUnavailable,
@@ -95,7 +95,7 @@ def _rescore_asset_findings(
     exposure = str(asset.get("exposure", "unknown"))
 
     for f in findings:
-        new_score = compute_priority_score(
+        breakdown = compute_priority_breakdown(
             in_kev=bool(f.get("in_kev", False)),
             epss=float(f.get("epss") or 0.0),
             cvss=f.get("cvss"),
@@ -109,7 +109,11 @@ def _rescore_asset_findings(
             "findings",
             access_token=access_token,
             params={"id": f"eq.{f['id']}"},
-            body={"priority_score": new_score, "updated_at": now_iso},
+            body={
+                "priority_score": breakdown["score"],
+                "score_breakdown": breakdown,
+                "updated_at": now_iso,
+            },
         )
     return len(findings)
 

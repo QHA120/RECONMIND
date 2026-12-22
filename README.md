@@ -256,3 +256,4 @@ In addition to the local CLI and single-user viewer, RECONMIND provides org-scop
 - **Universal Scan Ingestion:** `POST /api/v1/scans/upload` (supports Nmap XML/JSON, Nessus `.nessus`, OpenVAS XML, Burp Suite XML, Nuclei JSONL, Trivy JSON, and RECONMIND JSON up to 50 MB with SHA-256 idempotency and job tracking via `GET /api/v1/jobs/{id}`)
 - **Asset Inventory & Drift Timeline:** `GET/PATCH /api/v1/assets`, `POST /api/v1/assets/bulk`, `GET /api/v1/assets/{id}/timeline`
 - **Prioritized Findings Triage:** `GET/PATCH /api/v1/findings`, `POST /api/v1/findings/bulk` with deterministic `0–100` priority scoring
+- **Threat Enrichment & ATT&CK Coverage:** `POST /api/v1/findings/{id}/enrich`, `POST /api/v1/scans/{id}/enrich`, `GET /api/v1/attack/matrix` (CISA KEV, FIRST EPSS, NVD CVSS, MITRE ATT&CK Enterprise mapping, and explainable `score_breakdown`)

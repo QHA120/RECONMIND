@@ -9,6 +9,7 @@ from fastapi import status
 
 from reconmind.core.errors import APIv1Error, plan_limit_error
 from reconmind.core.org_context import PLAN_LIMITS, OrgContext
+from reconmind.enrichment.service import enrich_scan_findings
 from reconmind.importers.burp import import_burp_root
 from reconmind.importers.detect import detect_and_parse_raw
 from reconmind.importers.json_artifacts import import_json_artifact
@@ -583,6 +584,14 @@ def run_import_pipeline(
             body=event,
         )
 
+    # 7b. Run CVE threat-intel enrichment, ATT&CK mapping, and composite score breakdown
+    enrichment_status, _ = enrich_scan_findings(
+        data_client=data_client,
+        access_token=access_token,
+        org_id=org_id,
+        scan_id=scan_id,
+    )
+
     # 8. Finalize scan, job, and usage counter
     finding_total = len(deduped_incoming)
     asset_total = len(scanned_asset_ids)
@@ -596,6 +605,7 @@ def run_import_pipeline(
             "status": "completed",
             "finding_count": finding_total,
             "asset_count": asset_total,
+            "enrichment_status": enrichment_status,
         },
     )
     final_scan = updated_scans[0] if updated_scans else {

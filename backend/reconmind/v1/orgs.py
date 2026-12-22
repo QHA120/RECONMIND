@@ -18,6 +18,7 @@ from reconmind.core.org_context import (
     require_org_context,
 )
 from reconmind.core.rate_limit import client_ip_from_request
+from reconmind.scoring.priority import compute_priority_breakdown
 from reconmind.supabase_data_client import (
     SupabaseDataAPIError,
     SupabaseDataAPIUnavailable,
@@ -590,6 +591,58 @@ def remove_org_member(
     return {"removed": True, "user_id": target_user_id}
 
 
+
+
+def _rescore_org_findings(
+    *,
+    data_client: Any,
+    access_token: str,
+    org_id: str,
+    weights: dict[str, float],
+) -> int:
+    findings = data_client.org_request(
+        "GET",
+        "findings",
+        access_token=access_token,
+        params={
+            "select": "id,asset_id,in_kev,epss,cvss,severity",
+            "org_id": f"eq.{org_id}",
+        },
+    )
+    if not findings:
+        return 0
+    assets = data_client.org_request(
+        "GET",
+        "assets",
+        access_token=access_token,
+        params={"select": "id,criticality,exposure", "org_id": f"eq.{org_id}"},
+    )
+    asset_map = {str(a["id"]): a for a in assets}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for f in findings:
+        asset_obj = asset_map.get(str(f.get("asset_id"))) or {}
+        breakdown = compute_priority_breakdown(
+            in_kev=bool(f.get("in_kev", False)),
+            epss=float(f.get("epss") or 0.0),
+            cvss=f.get("cvss"),
+            severity=str(f.get("severity") or "info"),
+            criticality=int(asset_obj.get("criticality", 3)),
+            exposure=str(asset_obj.get("exposure", "unknown")),
+            weights=weights,
+        )
+        data_client.org_request(
+            "PATCH",
+            "findings",
+            access_token=access_token,
+            params={"id": f"eq.{f['id']}"},
+            body={
+                "priority_score": breakdown["score"],
+                "score_breakdown": breakdown,
+                "updated_at": now_iso,
+            },
+        )
+    return len(findings)
+
 @router.patch("/orgs/{org_id}/settings")
 def update_org_settings(
     request: Request,
@@ -668,7 +721,16 @@ def update_org_settings(
         target=f"org:{ctx.org_id}:fields={changed_fields}",
     )
 
-    return {"organization": updated[0] if updated else {"id": ctx.org_id, **patch_body}}
+    rescored = 0
+    if "score_weights" in patch_body:
+        rescored = _rescore_org_findings(
+            data_client=runtime.data_client,
+            access_token=caller.access_token,
+            org_id=ctx.org_id,
+            weights=patch_body["score_weights"],
+        )
+    org_obj = updated[0] if updated else {"id": ctx.org_id, **patch_body}
+    return {"organization": org_obj, "rescored_findings": rescored}
 
 
 @router.get("/audit-log")

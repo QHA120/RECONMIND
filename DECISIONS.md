@@ -31,3 +31,14 @@
    - `public.scans` enforces `UNIQUE (org_id, project_id, file_hash)` (`sha256` of raw upload bytes); re-uploading an identical artifact returns `HTTP 200` with `duplicate: true` and does not create duplicate findings or consume additional monthly scan quota.
    - Hosts merge into `public.assets` by `ip` first and `hostname` second; port additions/removals emit `port_opened` and `port_closed` rows in `public.finding_events`.
    - Findings deduplicate by deterministic `sha256(org_id | asset_identity | protocol | port | title_or_primary_cve)` and transition across `new`, `persisting`, `fixed`, `regressed`, and `not_seen` without overwriting `accepted_risk` or `false_positive` dispositions.
+
+
+## Phase 2 — Vulnerability Enrichment, ATT&CK Mapping & Composite Risk Score
+
+1. **Threat-Intel Enrichment & 24-Hour Cache (`backend/reconmind/enrichment/`)**
+   - `public.enrichment_cache` stores CISA KEV, FIRST EPSS, and NVD CVSS/CWE metadata keyed by `cve_id` with a 24-hour TTL (`CACHE_TTL_HOURS = 24`) and forced RLS.
+   - If upstream threat feeds are unreachable or disabled (`RECONMIND_ENRICHMENT_ENABLED=false`), ingestion degrades gracefully (`enrichment_status = "offline"` or `"partial"`) without failing scan uploads or losing scanner-reported CVSS/severity values.
+
+2. **Explainable Priority Breakdown & MITRE ATT&CK Enterprise Mapping**
+   - `compute_priority_breakdown()` computes `0..100` scores from org-configurable weights (`kev`, `epss`, `cvss`, `criticality`, `exposure`) and persists the exact sub-score breakdown in `findings.score_breakdown`.
+   - Updating `score_weights` via `PATCH /api/v1/orgs/{id}/settings` or changing asset criticality/exposure via `PATCH /api/v1/assets/{id}` recalculates affected findings immediately.

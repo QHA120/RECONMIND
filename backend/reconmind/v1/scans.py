@@ -10,6 +10,7 @@ from reconmind.core.audit import record_audit_event
 from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
 from reconmind.core.errors import APIv1Error
 from reconmind.core.org_context import parse_uuid_str, require_org_context
+from reconmind.enrichment.service import enrich_scan_findings
 from reconmind.importers.detect import MAX_IMPORT_BYTES, ImportValidationError
 from reconmind.importers.pipeline import run_import_pipeline
 from reconmind.supabase_data_client import (
@@ -276,3 +277,41 @@ def get_import_job_v1(request: Request, job_id: str) -> dict[str, Any]:
     if not rows:
         raise APIv1Error(status.HTTP_404_NOT_FOUND, "not_found", "Import job was not found.")
     return {"job": rows[0]}
+
+
+
+@router.post("/scans/{scan_id}/enrich")
+def enrich_scan_v1(request: Request, scan_id: str) -> dict[str, Any]:
+    caller = require_authenticated_caller(request)
+    ctx = require_org_context(request, caller, min_role="analyst")
+    sid = parse_uuid_str(scan_id, field_name="scan_id")
+    runtime = get_cloud_runtime(request)
+
+    rows = runtime.data_client.org_request(
+        "GET",
+        "scans",
+        access_token=caller.access_token,
+        params={"select": "id", "id": f"eq.{sid}", "org_id": f"eq.{ctx.org_id}", "limit": "1"},
+    )
+    if not rows:
+        raise APIv1Error(status.HTTP_404_NOT_FOUND, "not_found", "Scan was not found.")
+
+    overall_status, enriched_rows = enrich_scan_findings(
+        data_client=runtime.data_client,
+        access_token=caller.access_token,
+        org_id=ctx.org_id,
+        scan_id=sid,
+        force_refresh=True,
+    )
+    record_audit_event(
+        request,
+        caller=caller,
+        org_id=ctx.org_id,
+        action="scan.enriched",
+        target=f"scan:{sid}",
+    )
+    return {
+        "scan_id": sid,
+        "enrichment_status": overall_status,
+        "enriched_findings": len(enriched_rows),
+    }

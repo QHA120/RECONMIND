@@ -11,6 +11,8 @@ from reconmind.core.audit import record_audit_event
 from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
 from reconmind.core.errors import APIv1Error
 from reconmind.core.org_context import parse_uuid_str, require_org_context
+from reconmind.enrichment.attack_map import describe_technique_ids
+from reconmind.enrichment.service import enrich_finding_record
 from reconmind.supabase_data_client import (
     SupabaseDataAPIError,
     SupabaseDataAPIUnavailable,
@@ -19,6 +21,14 @@ from reconmind.supabase_data_client import (
 router = APIRouter(tags=["findings"])
 
 FINDING_STATUSES = ("open", "fixed", "accepted_risk", "false_positive", "not_seen")
+
+_FINDING_SELECT = (
+    "id,org_id,project_id,asset_id,fingerprint,title,port,protocol,"
+    "service,product,version,cve_ids,cwe_ids,cvss,severity,status,status_note,"
+    "priority_score,score_breakdown,in_kev,epss,epss_percentile,"
+    "techniques,category,source_tool,enrichment_status,enriched_at,"
+    "first_scan_id,last_scan_id,created_at,updated_at"
+)
 
 
 class PatchFindingRequest(BaseModel):
@@ -71,6 +81,28 @@ def _validate_status_note(target_status: str, note: str | None) -> str | None:
     return cleaned or None
 
 
+def _decorate_finding(row: dict[str, Any], asset_obj: dict[str, Any] | None) -> dict[str, Any]:
+    techniques = describe_technique_ids(
+        list(row.get("techniques") or []),
+        category=str(row.get("category") or "other"),
+        service=str(row.get("service") or ""),
+        port=row.get("port"),
+        cwe_ids=list(row.get("cwe_ids") or []),
+        title=str(row.get("title") or ""),
+    )
+    return {
+        **row,
+        "attack_techniques": techniques,
+        "asset": {
+            "id": asset_obj.get("id") if asset_obj else row.get("asset_id"),
+            "ip": asset_obj.get("ip") if asset_obj else None,
+            "hostname": asset_obj.get("hostname") if asset_obj else None,
+            "criticality": asset_obj.get("criticality") if asset_obj else None,
+            "exposure": asset_obj.get("exposure") if asset_obj else None,
+        },
+    }
+
+
 @router.get("/findings")
 def list_findings(
     request: Request,
@@ -85,6 +117,7 @@ def list_findings(
     service: str | None = Query(default=None),
     kev: bool | None = Query(default=None),
     category: str | None = Query(default=None),
+    technique: str | None = Query(default=None),
     min_score: float | None = Query(default=None, ge=0, le=100),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None),
@@ -95,12 +128,7 @@ def list_findings(
     runtime = get_cloud_runtime(request)
 
     params: dict[str, str] = {
-        "select": (
-            "id,org_id,project_id,asset_id,fingerprint,title,port,protocol,"
-            "service,product,version,cve_ids,cvss,severity,status,status_note,"
-            "priority_score,in_kev,epss,epss_percentile,techniques,category,"
-            "source_tool,first_scan_id,last_scan_id,created_at,updated_at"
-        ),
+        "select": _FINDING_SELECT,
         "org_id": f"eq.{ctx.org_id}",
         "order": "priority_score.desc,id.desc",
     }
@@ -154,6 +182,10 @@ def list_findings(
             continue
         if min_score is not None and float(row.get("priority_score") or 0.0) < min_score:
             continue
+        if technique:
+            tech_q = technique.strip().upper()
+            if tech_q not in [str(t).upper() for t in (row.get("techniques") or [])]:
+                continue
         if asset:
             q = asset.strip().lower()
             if asset_obj is None:
@@ -170,18 +202,7 @@ def list_findings(
                 str(t).lower() == t_q for t in (asset_obj.get("tags") or [])
             ):
                 continue
-        filtered.append(
-            {
-                **row,
-                "asset": {
-                    "id": asset_obj.get("id") if asset_obj else row.get("asset_id"),
-                    "ip": asset_obj.get("ip") if asset_obj else None,
-                    "hostname": asset_obj.get("hostname") if asset_obj else None,
-                    "criticality": asset_obj.get("criticality") if asset_obj else None,
-                    "exposure": asset_obj.get("exposure") if asset_obj else None,
-                },
-            }
-        )
+        filtered.append(_decorate_finding(row, asset_obj))
 
     page = filtered[offset : offset + limit]
     next_cursor = _encode_cursor(offset + limit) if len(filtered) > offset + limit else None
@@ -214,6 +235,16 @@ def get_finding(request: Request, finding_id: str) -> dict[str, Any]:
             raise APIv1Error(status.HTTP_404_NOT_FOUND, "not_found", "Finding was not found.")
 
         finding = rows[0]
+        assets = runtime.data_client.org_request(
+            "GET",
+            "assets",
+            access_token=caller.access_token,
+            params={
+                "select": "id,ip,hostname,criticality,exposure",
+                "id": f"eq.{finding['asset_id']}",
+                "limit": "1",
+            },
+        )
         events = runtime.data_client.org_request(
             "GET",
             "finding_events",
@@ -240,7 +271,62 @@ def get_finding(request: Request, finding_id: str) -> dict[str, Any]:
             "Findings service is temporarily unavailable.",
         ) from exc
 
-    return {"finding": finding, "events": events}
+    decorated = _decorate_finding(finding, assets[0] if assets else None)
+    return {"finding": decorated, "events": events}
+
+
+@router.post("/findings/{finding_id}/enrich")
+def enrich_single_finding_v1(request: Request, finding_id: str) -> dict[str, Any]:
+    caller = require_authenticated_caller(request)
+    ctx = require_org_context(request, caller, min_role="analyst")
+    fid = parse_uuid_str(finding_id, field_name="finding_id")
+    runtime = get_cloud_runtime(request)
+
+    rows = runtime.data_client.org_request(
+        "GET",
+        "findings",
+        access_token=caller.access_token,
+        params={"select": "*", "id": f"eq.{fid}", "org_id": f"eq.{ctx.org_id}", "limit": "1"},
+    )
+    if not rows:
+        raise APIv1Error(status.HTTP_404_NOT_FOUND, "not_found", "Finding was not found.")
+
+    finding = rows[0]
+    assets = runtime.data_client.org_request(
+        "GET",
+        "assets",
+        access_token=caller.access_token,
+        params={
+            "select": "id,ip,hostname,criticality,exposure",
+            "id": f"eq.{finding['asset_id']}",
+            "limit": "1",
+        },
+    )
+    org_rows = runtime.data_client.org_request(
+        "GET",
+        "organizations",
+        access_token=caller.access_token,
+        params={"select": "score_weights", "id": f"eq.{ctx.org_id}", "limit": "1"},
+    )
+    weights = org_rows[0].get("score_weights") if org_rows else None
+    asset_obj = assets[0] if assets else None
+
+    enriched = enrich_finding_record(
+        data_client=runtime.data_client,
+        access_token=caller.access_token,
+        finding=finding,
+        asset=asset_obj,
+        score_weights=weights,
+        force_refresh=True,
+    )
+    record_audit_event(
+        request,
+        caller=caller,
+        org_id=ctx.org_id,
+        action="finding.enriched",
+        target=f"finding:{fid}",
+    )
+    return {"finding": _decorate_finding(enriched, asset_obj)}
 
 
 @router.patch("/findings/{finding_id}")
@@ -367,3 +453,69 @@ def bulk_update_findings(
     )
 
     return {"updated": updated_count}
+
+
+@router.get("/attack/matrix")
+def get_attack_matrix(
+    request: Request,
+    project_id: str | None = Query(default=None),
+) -> dict[str, Any]:
+    caller = require_authenticated_caller(request)
+    ctx = require_org_context(request, caller, min_role="viewer")
+    runtime = get_cloud_runtime(request)
+
+    params: dict[str, str] = {
+        "select": "id,title,category,service,port,cwe_ids,techniques,priority_score,status",
+        "org_id": f"eq.{ctx.org_id}",
+        "status": "eq.open",
+    }
+    if project_id:
+        params["project_id"] = f"eq.{parse_uuid_str(project_id, field_name='project_id')}"
+
+    rows = runtime.data_client.org_request(
+        "GET",
+        "findings",
+        access_token=caller.access_token,
+        params=params,
+    )
+
+    by_tactic: dict[str, dict[str, dict[str, Any]]] = {}
+    for row in rows:
+        tech_objs = describe_technique_ids(
+            list(row.get("techniques") or []),
+            category=str(row.get("category") or "other"),
+            service=str(row.get("service") or ""),
+            port=row.get("port"),
+            cwe_ids=list(row.get("cwe_ids") or []),
+            title=str(row.get("title") or ""),
+        )
+        score = float(row.get("priority_score") or 0.0)
+        for t in tech_objs:
+            tactic = t["tactic"]
+            tid = t["technique_id"]
+            tactic_bucket = by_tactic.setdefault(tactic, {})
+            entry = tactic_bucket.setdefault(
+                tid,
+                {
+                    "technique_id": tid,
+                    "technique_name": t["technique_name"],
+                    "tactic": tactic,
+                    "finding_count": 0,
+                    "max_priority_score": 0.0,
+                },
+            )
+            entry["finding_count"] += 1
+            if score > entry["max_priority_score"]:
+                entry["max_priority_score"] = round(score, 2)
+
+    tactics_list = [
+        {
+            "tactic": tactic,
+            "techniques": sorted(
+                tech_map.values(),
+                key=lambda x: (-x["finding_count"], -x["max_priority_score"], x["technique_id"]),
+            ),
+        }
+        for tactic, tech_map in sorted(by_tactic.items())
+    ]
+    return {"tactics": tactics_list, "total_open_findings": len(rows)}
