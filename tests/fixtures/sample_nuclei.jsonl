@@ -1,0 +1,2 @@
+{"template-id":"CVE-2021-44228","info":{"name":"Apache Log4j RCE","severity":"critical","classification":{"cve-id":["CVE-2021-44228"],"cvss-score":10.0}},"host":"https://edge.example.com","matched-at":"https://edge.example.com:8443/login","ip":"203.0.113.60"}
+{"template-id":"git-config","info":{"name":"Git Config Exposed","severity":"medium"},"host":"https://edge.example.com","matched-at":"https://edge.example.com:8443/.git/config","ip":"203.0.113.60"}

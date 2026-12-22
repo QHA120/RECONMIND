@@ -133,3 +133,32 @@ def test_reject_non_xml_input(tmp_path: Path) -> None:
     )
 
     assert exit_code == 2
+
+
+def test_reject_unsafe_xml_dtd(tmp_path: Path) -> None:
+    unsafe_xml = tmp_path / "unsafe.xml"
+    unsafe_xml.write_text(
+        '<!DOCTYPE nmaprun [<!ENTITY example "unsafe">]>'
+        '<nmaprun><host><status state="&example;"/></host></nmaprun>',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(MalformedXMLError):
+        parse_nmap_xml(unsafe_xml)
+
+
+def test_reject_oversized_xml(tmp_path: Path) -> None:
+    from reconmind.nmap_import import MAX_XML_BYTES
+
+    oversized_xml = tmp_path / "oversized.xml"
+    oversized_xml.write_bytes(b" " * (MAX_XML_BYTES + 1))
+
+    with pytest.raises(InputValidationError, match="maximum allowed size"):
+        parse_nmap_xml(oversized_xml)
+
+
+def test_imported_source_stores_filename_not_local_path() -> None:
+    result = parse_nmap_xml(FIXTURE)
+
+    assert result.payload["source"]["input_path"] == FIXTURE.name
+    assert str(FIXTURE.parent) not in result.payload["source"]["input_path"]

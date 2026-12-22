@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+data/processed/
+
+data/raw/
+data/*.sqlite3
+
+# Generated local reports
+reports/
+.DS_Store
+.env
+.env.*
+!.env.example

@@ -99,15 +99,36 @@ Without `--output`, the selected report is written to standard output. Output fi
 
 This summary is deterministic observed Nmap service data and is not a confirmed vulnerability assessment.
 
-### Local browser dashboard
+### Local FastAPI server & dashboard (RECONMIND 2.1)
 
-Start the read-only dashboard on the local machine:
+Launch both the RECONMIND 2.0 web dashboard and the same-origin FastAPI history API on `http://127.0.0.1:8765/`:
 
 ```bash
-python -m http.server 8000 --bind 127.0.0.1 --directory web
+python -m reconmind serve
 ```
 
-Open `http://127.0.0.1:8000`, then choose either imported scan JSON or a RECONMIND summary JSON report. The artifact is read in the browser and is not uploaded. Use the host, port, and service filters to narrow the displayed observations. The built-in HTTP server is for local development only; do not expose it to an untrusted network.
+(Equivalently: `uvicorn reconmind.api:app --host 127.0.0.1 --port 8765`.)
+
+- **Architecture**: FastAPI serves the static dashboard (`web/`) and `/api/` endpoints from the same origin (`127.0.0.1:8765`), backed by the existing Python analysis/storage engine and SQLite database.
+- **Database location**: `data/reconmind.sqlite3` (shared with `python -m reconmind store`, overrideable via `--database` on the CLI).
+- **Available API endpoints**:
+  - `GET /api/health` — Returns application name, version, API status, and SQLite database connectivity/schema status.
+  - `GET /api/scans` — Lists stored scan summaries (`id`, `original_filename`, `imported_at`, `stored_at`, `scanner`, `source_type`, `host_count`, `service_count`, `artifact_sha256`).
+  - `POST /api/scans` — Validates and idempotently stores an imported Nmap JSON or RECONMIND summary JSON payload (`{ "filename": "...", "artifact": { ... } }`).
+  - `GET /api/scans/{scan_id}` — Retrieves stored scan metadata and its exact saved JSON `payload` (returns `404` for unknown IDs).
+- **Local-only security model**:
+  - Binds exclusively to `127.0.0.1` by default (not exposed to LAN or public Internet); wildcard CORS is disabled and cross-origin write requests are rejected (`403`).
+  - Browser CSP enforces `default-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'`.
+  - Enforces a 10 MB request body limit (`413`), strict JSON/structure validation (`400`/`422`), filename path-traversal rejection, and zero static access to SQLite files.
+  - Browser-only JSON preview continues working offline (`python -m http.server 8000 --bind 127.0.0.1 --directory web`), while clicking **Save to Local History** transmits the artifact only to the local RECONMIND server running on your machine.
+
+### Testing & linting
+
+```bash
+python -m pytest -q
+python -m ruff check .
+node --check web/dashboard.js
+```
 
 ### Deterministic surface analysis
 
@@ -225,3 +246,16 @@ Use RECONMIND only against localhost, the private VirtualBox lab, or systems for
 8. Passive artifact validation (available; no active probes)
 9. Evidence and reporting (available)
 10. Security hardening and portfolio demonstration (CLI workflow and automated checks available)
+
+
+## Multi-Tenant & Multi-Scanner Workspace (API v1)
+
+In addition to the local CLI and single-user viewer, RECONMIND provides org-scoped `/api/v1` endpoints backed by PostgreSQL Row-Level Security (RLS):
+
+- **Organizations & Projects:** `POST/GET /api/v1/orgs`, `PATCH /api/v1/orgs/{id}/settings`, `GET/POST /api/v1/projects`, `DELETE /api/v1/orgs/{id}/data`
+- **Universal Scan Ingestion:** `POST /api/v1/scans/upload` (supports Nmap XML/JSON, Nessus `.nessus`, OpenVAS XML, Burp Suite XML, Nuclei JSONL, Trivy JSON, and RECONMIND JSON up to 50 MB with SHA-256 idempotency and job tracking via `GET /api/v1/jobs/{id}`)
+- **Asset Inventory & Drift Timeline:** `GET/PATCH /api/v1/assets`, `POST /api/v1/assets/bulk`, `GET /api/v1/assets/{id}/timeline`
+- **Prioritized Findings Triage:** `GET/PATCH /api/v1/findings`, `POST /api/v1/findings/bulk` with deterministic `0–100` priority scoring
+- **Threat Enrichment & ATT&CK Coverage:** `POST /api/v1/findings/{id}/enrich`, `POST /api/v1/scans/{id}/enrich`, `GET /api/v1/attack/matrix` (CISA KEV, FIRST EPSS, NVD CVSS, MITRE ATT&CK Enterprise mapping, and explainable `score_breakdown`)
+- **Grounded AI Copilot & Reporting:** `POST /api/v1/ai/chat`, `GET /api/v1/ai/threads`, `POST /api/v1/reports/generate`, `GET /api/v1/reports/{id}/download` (bidirectional redaction, finding citations, and Executive/Technical reports)
+- **Billing, Shared Posture Pages & Retention:** `GET /api/v1/billing/subscription`, `POST /api/v1/billing/checkout`, `POST /api/v1/posture/shares`, `GET /api/v1/public/posture/{share_token}`, `POST /api/v1/orgs/{org_id}/retention/sweep`

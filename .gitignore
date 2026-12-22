@@ -11,3 +11,12 @@ data/*.sqlite3
 
 # Generated local reports
 reports/
+.DS_Store
+.env
+.env.*
+!.env.example
+# RECONMIND browser-test artifacts
+# RECONMIND browser-test artifacts
+node_modules/
+playwright-report/
+test-results/

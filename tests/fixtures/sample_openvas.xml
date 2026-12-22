@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<report id="rep-1" format_id="a994b278-1f62-11e1-96ac-406186ea4fc5">
+  <results>
+    <result id="res-1">
+      <host>10.0.4.30<hostname>gw01.example.com</hostname></host>
+      <port>22/tcp (ssh)</port>
+      <threat>Medium</threat>
+      <severity>5.3</severity>
+      <nvt oid="1.3.6.1.4.1.25623.1.0.108">
+        <name>Weak SSH MAC Algorithms Supported</name>
+        <cve>CVE-2023-48795</cve>
+        <cvss_base>5.9</cvss_base>
+      </nvt>
+      <description>Terrapin prefix truncation weakness detected.</description>
+    </result>
+  </results>
+</report>
