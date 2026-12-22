@@ -268,8 +268,11 @@ _LOOPBACK_HOST_RE = re.compile(
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 _API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 _HTML_CSP = (
-    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
-    "form-action 'self'; connect-src 'self'"
+    "default-src 'self'; script-src 'self'; style-src 'self'; "
+    "font-src 'self'; img-src 'self'; connect-src 'self'; "
+    "worker-src 'none'; media-src 'none'; manifest-src 'self'; "
+    "frame-src 'none'; frame-ancestors 'none'; object-src 'none'; "
+    "base-uri 'none'; form-action 'none'"
 )
 
 
