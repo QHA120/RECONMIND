@@ -3,8 +3,9 @@ from __future__ import annotations
 import json
 import os
 import socket
+import ssl
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 from pydantic import BaseModel, ValidationError
 
@@ -14,6 +15,26 @@ from reconmind.anonymization import build_anonymized_context
 DEFAULT_MODEL = "openrouter/free"
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 MAX_RESPONSE_BYTES = 1_000_000
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise HTTPError(
+            req.full_url,
+            code,
+            "Redirects are not permitted.",
+            headers,
+            fp,
+        )
+
+
+def urlopen(request: Request, timeout: float = 45):
+    """Open HTTPS requests with default cert verification and redirects disabled."""
+    opener = build_opener(
+        HTTPSHandler(context=ssl.create_default_context()),
+        _NoRedirectHandler(),
+    )
+    return opener.open(request, timeout=timeout)
 
 SYSTEM_INSTRUCTION = """
 You are RECONMIND, a defensive cybersecurity analysis assistant.
