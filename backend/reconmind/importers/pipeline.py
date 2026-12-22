@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import status
 
-from reconmind.core.errors import APIv1Error, plan_limit_error
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable, plan_limit_error
 from reconmind.core.org_context import PLAN_LIMITS, OrgContext
 from reconmind.enrichment.service import enrich_scan_findings
 from reconmind.importers.burp import import_burp_root
@@ -25,10 +25,6 @@ from reconmind.importers.nuclei import import_nuclei_items
 from reconmind.importers.openvas import import_openvas_root
 from reconmind.importers.trivy import import_trivy_json
 from reconmind.scoring.priority import compute_priority_score
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
 
 
 @dataclass(frozen=True)
@@ -131,13 +127,13 @@ def run_import_pipeline(
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not query project scans.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",

@@ -11,10 +11,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
+from reconmind.core.errors import DataAPIError, DataAPIUnavailable
 
 LOCAL_USER_ID = "00000000-0000-4000-8000-000000000001"
 LOCAL_ORG_ID = "00000000-0000-4000-8000-000000000002"
@@ -62,7 +59,7 @@ _TABLE_COLUMNS: dict[str, frozenset[str]] = {
         "id", "org_id", "name", "description", "created_by", "created_at", "updated_at",
     }),
     "subscriptions": frozenset({
-        "org_id", "plan", "stripe_customer_id", "stripe_subscription_id",
+        "org_id", "plan",
         "status", "current_period_start", "current_period_end", "updated_at",
     }),
     "usage_counters": frozenset({
@@ -216,8 +213,6 @@ CREATE TABLE IF NOT EXISTS v1_projects (
 CREATE TABLE IF NOT EXISTS v1_subscriptions (
     org_id TEXT PRIMARY KEY REFERENCES v1_organizations(id) ON DELETE CASCADE,
     plan TEXT NOT NULL DEFAULT 'team',
-    stripe_customer_id TEXT,
-    stripe_subscription_id TEXT,
     status TEXT NOT NULL DEFAULT 'active',
     current_period_start TEXT NOT NULL,
     current_period_end TEXT NOT NULL,
@@ -477,17 +472,17 @@ def _coerce_filter_value(table: str, col: str, raw: str) -> Any:
             return 1
         if low in {"false", "0", "f"}:
             return 0
-        raise SupabaseDataAPIError(400, "invalid_filter")
+        raise DataAPIError(400, "invalid_filter")
     if col in _INT_COLUMNS.get(table, ()):
         try:
             return int(raw)
         except ValueError as exc:
-            raise SupabaseDataAPIError(400, "invalid_filter") from exc
+            raise DataAPIError(400, "invalid_filter") from exc
     if col in _FLOAT_COLUMNS.get(table, ()):
         try:
             return float(raw)
         except ValueError as exc:
-            raise SupabaseDataAPIError(400, "invalid_filter") from exc
+            raise DataAPIError(400, "invalid_filter") from exc
     return raw
 
 
@@ -499,7 +494,7 @@ def _parse_select(table: str, raw_select: str | None) -> list[str]:
     for part in raw_select.split(","):
         col = part.strip()
         if col not in allowed:
-            raise SupabaseDataAPIError(400, "invalid_select")
+            raise DataAPIError(400, "invalid_select")
         cols.append(col)
     return cols or ["*"]
 
@@ -512,12 +507,12 @@ def _parse_order(table: str, raw_order: str | None) -> str:
     for part in raw_order.split(","):
         bits = [b.strip() for b in part.strip().split(".") if b.strip()]
         if not bits or bits[0] not in allowed:
-            raise SupabaseDataAPIError(400, "invalid_order")
+            raise DataAPIError(400, "invalid_order")
         direction = "ASC"
         if len(bits) >= 2:
             d = bits[1].lower()
             if d not in {"asc", "desc"}:
-                raise SupabaseDataAPIError(400, "invalid_order")
+                raise DataAPIError(400, "invalid_order")
             direction = d.upper()
         clauses.append(f"{bits[0]} {direction}")
     return f" ORDER BY {', '.join(clauses)}" if clauses else ""
@@ -527,9 +522,9 @@ def _parse_nonneg_int(raw: str, code: str) -> int:
     try:
         value = int(raw)
     except ValueError as exc:
-        raise SupabaseDataAPIError(400, code) from exc
+        raise DataAPIError(400, code) from exc
     if value < 0:
-        raise SupabaseDataAPIError(400, code)
+        raise DataAPIError(400, code)
     return value
 
 
@@ -544,9 +539,9 @@ def _build_where(
         if key in {"select", "order", "limit", "offset"}:
             continue
         if key not in allowed:
-            raise SupabaseDataAPIError(400, "invalid_filter")
+            raise DataAPIError(400, "invalid_filter")
         if not isinstance(expr, str) or "." not in expr:
-            raise SupabaseDataAPIError(400, "invalid_filter")
+            raise DataAPIError(400, "invalid_filter")
         op, operand = expr.split(".", 1)
         if op in _OP_SQL:
             clauses.append(f"{key} {_OP_SQL[op]} ?")
@@ -560,10 +555,10 @@ def _build_where(
             elif low == "false":
                 clauses.append(f"{key} = 0")
             else:
-                raise SupabaseDataAPIError(400, "invalid_filter")
+                raise DataAPIError(400, "invalid_filter")
         elif op == "in":
             if not (operand.startswith("(") and operand.endswith(")")):
-                raise SupabaseDataAPIError(400, "invalid_filter")
+                raise DataAPIError(400, "invalid_filter")
             inner = operand[1:-1].strip()
             if not inner:
                 clauses.append("1 = 0")
@@ -576,16 +571,16 @@ def _build_where(
             clauses.append(f"{key} IN ({placeholders})")
             values.extend(items)
         else:
-            raise SupabaseDataAPIError(400, "invalid_filter")
+            raise DataAPIError(400, "invalid_filter")
     where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
     return where_sql, values
 
 
-def _handle_integrity_error(exc: sqlite3.IntegrityError) -> SupabaseDataAPIError:
+def _handle_integrity_error(exc: sqlite3.IntegrityError) -> DataAPIError:
     msg = str(exc).lower()
     if "unique" in msg or "primary key" in msg:
-        return SupabaseDataAPIError(409, "23505")
-    return SupabaseDataAPIError(400, "integrity_error")
+        return DataAPIError(409, "23505")
+    return DataAPIError(400, "integrity_error")
 
 
 class SQLiteDataClient:
@@ -605,7 +600,7 @@ class SQLiteDataClient:
     def _connect(self) -> Iterator[sqlite3.Connection]:
         try:
             if self.database_path.exists() and not self.database_path.is_file():
-                raise SupabaseDataAPIUnavailable(
+                raise DataAPIUnavailable(
                     f"Database path is not a file: {self.database_path}"
                 )
             self.database_path.parent.mkdir(parents=True, exist_ok=True)
@@ -614,7 +609,7 @@ class SQLiteDataClient:
             conn.execute("PRAGMA busy_timeout = 5000")
             conn.execute("PRAGMA foreign_keys = ON")
         except (OSError, sqlite3.Error) as exc:
-            raise SupabaseDataAPIUnavailable(
+            raise DataAPIUnavailable(
                 "Local SQLite database could not be opened."
             ) from exc
         try:
@@ -697,7 +692,7 @@ class SQLiteDataClient:
         record: dict[str, Any] = {}
         for key, value in body.items():
             if key not in allowed:
-                raise SupabaseDataAPIError(400, "invalid_column")
+                raise DataAPIError(400, "invalid_column")
             record[key] = _encode_value(table, key, value)
 
         if table in _UUID_ID_TABLES and "id" not in record:
@@ -796,7 +791,7 @@ class SQLiteDataClient:
                     updates: dict[str, Any] = {}
                     for key, value in body.items():
                         if key not in allowed:
-                            raise SupabaseDataAPIError(400, "invalid_column")
+                            raise DataAPIError(400, "invalid_column")
                         updates[key] = _encode_value(table, key, value)
                     set_sql = ", ".join(f"{col} = ?" for col in updates)
                     conn.execute(
@@ -821,12 +816,12 @@ class SQLiteDataClient:
                     rowids,
                 )
                 return decoded
-        except SupabaseDataAPIError:
+        except DataAPIError:
             raise
         except sqlite3.IntegrityError as exc:
             raise _handle_integrity_error(exc) from exc
         except sqlite3.Error as exc:
-            raise SupabaseDataAPIUnavailable(
+            raise DataAPIUnavailable(
                 "Local SQLite query failed."
             ) from exc
 
@@ -850,7 +845,7 @@ class SQLiteDataClient:
 
         org_name = str(payload.get("org_name", "")).strip()
         if not org_name or len(org_name) > 120:
-            raise SupabaseDataAPIError(400, "invalid_org_name")
+            raise DataAPIError(400, "invalid_org_name")
         actor_ip = payload.get("actor_ip")
 
         self._ensure_schema()
@@ -898,7 +893,7 @@ class SQLiteDataClient:
         except sqlite3.IntegrityError as exc:
             raise _handle_integrity_error(exc) from exc
         except sqlite3.Error as exc:
-            raise SupabaseDataAPIUnavailable(
+            raise DataAPIUnavailable(
                 "Local SQLite RPC failed."
             ) from exc
 

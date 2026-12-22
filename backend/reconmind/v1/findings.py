@@ -8,15 +8,11 @@ from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from reconmind.core.audit import record_audit_event
-from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
-from reconmind.core.errors import APIv1Error
+from reconmind.core.auth import get_runtime, require_authenticated_caller
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable
 from reconmind.core.org_context import parse_uuid_str, require_org_context
 from reconmind.enrichment.attack_map import describe_technique_ids
 from reconmind.enrichment.service import enrich_finding_record
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
 
 router = APIRouter(tags=["findings"])
 
@@ -125,7 +121,7 @@ def list_findings(
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     offset = _decode_cursor(cursor)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     params: dict[str, str] = {
         "select": _FINDING_SELECT,
@@ -159,13 +155,13 @@ def list_findings(
                 "org_id": f"eq.{ctx.org_id}",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not list findings.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -217,7 +213,7 @@ def get_finding(request: Request, finding_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     fid = parse_uuid_str(finding_id, field_name="finding_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         rows = runtime.data_client.org_request(
@@ -258,13 +254,13 @@ def get_finding(request: Request, finding_id: str) -> dict[str, Any]:
         )
     except APIv1Error:
         raise
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not retrieve finding.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -280,7 +276,7 @@ def enrich_single_finding_v1(request: Request, finding_id: str) -> dict[str, Any
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="analyst")
     fid = parse_uuid_str(finding_id, field_name="finding_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     rows = runtime.data_client.org_request(
         "GET",
@@ -339,7 +335,7 @@ def update_finding_status(
     ctx = require_org_context(request, caller, min_role="analyst")
     fid = parse_uuid_str(finding_id, field_name="finding_id")
     cleaned_note = _validate_status_note(payload.status, payload.note)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
     now_iso = datetime.now(timezone.utc).isoformat()
 
     try:
@@ -354,13 +350,13 @@ def update_finding_status(
                 "updated_at": now_iso,
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not update finding status.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -409,7 +405,7 @@ def bulk_update_findings(
     normalized_ids = [
         parse_uuid_str(raw_id, field_name="finding_ids") for raw_id in payload.finding_ids
     ]
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
     now_iso = datetime.now(timezone.utc).isoformat()
 
     updated_count = 0
@@ -462,7 +458,7 @@ def get_attack_matrix(
 ) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     params: dict[str, str] = {
         "select": "id,title,category,service,port,cwe_ids,techniques,priority_score,status",

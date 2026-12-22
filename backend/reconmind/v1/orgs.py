@@ -8,8 +8,8 @@ from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from reconmind.core.audit import record_audit_event
-from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
-from reconmind.core.errors import APIv1Error
+from reconmind.core.auth import get_runtime, require_authenticated_caller
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable
 from reconmind.core.org_context import (
     PLAN_LIMITS,
     enforce_branding_access,
@@ -19,10 +19,6 @@ from reconmind.core.org_context import (
 )
 from reconmind.core.rate_limit import client_ip_from_request
 from reconmind.scoring.priority import compute_priority_breakdown
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
 
 router = APIRouter(tags=["organizations"])
 
@@ -115,7 +111,7 @@ def _decode_cursor(cursor: str | None) -> int:
 @router.get("/orgs")
 def list_my_organizations(request: Request) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         memberships = runtime.data_client.org_request(
@@ -136,13 +132,13 @@ def list_my_organizations(request: Request) -> dict[str, Any]:
                 "order": "created_at.asc",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not list organizations.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -169,7 +165,7 @@ def create_organization(
     payload: CreateOrgRequest,
 ) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
     ip = client_ip_from_request(request)
 
     try:
@@ -178,13 +174,13 @@ def create_organization(
             access_token=caller.access_token,
             body={"org_name": payload.name, "actor_ip": ip},
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_400_BAD_REQUEST,
             "org_create_failed",
             "Organization could not be created.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -215,7 +211,7 @@ def get_organization(request: Request, org_id: str) -> dict[str, Any]:
         expected_org_id=org_id,
         min_role="admin",
     )
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         org_rows = runtime.data_client.org_request(
@@ -242,13 +238,13 @@ def get_organization(request: Request, org_id: str) -> dict[str, Any]:
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Access to organization settings was denied.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -285,7 +281,7 @@ def list_org_members(request: Request, org_id: str) -> dict[str, Any]:
         expected_org_id=org_id,
         min_role="admin",
     )
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         members = runtime.data_client.org_request(
@@ -298,13 +294,13 @@ def list_org_members(request: Request, org_id: str) -> dict[str, Any]:
                 "order": "created_at.asc",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not list organization members.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -328,7 +324,7 @@ def add_org_member(
         min_role="admin",
     )
     member_user_id = parse_uuid_str(payload.user_id, field_name="user_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         existing = runtime.data_client.org_request(
@@ -340,13 +336,13 @@ def add_org_member(
                 "org_id": f"eq.{ctx.org_id}",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not verify organization memberships.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -377,13 +373,13 @@ def add_org_member(
             access_token=caller.access_token,
             body=insert_body,
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_400_BAD_REQUEST,
             "member_add_failed",
             "Could not add member to organization.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -417,7 +413,7 @@ def update_org_member_role(
         min_role="admin",
     )
     target_user_id = parse_uuid_str(user_id, field_name="user_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         members = runtime.data_client.org_request(
@@ -429,13 +425,13 @@ def update_org_member_role(
                 "org_id": f"eq.{ctx.org_id}",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not inspect organization memberships.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -475,13 +471,13 @@ def update_org_member_role(
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not update member role.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -513,7 +509,7 @@ def remove_org_member(
         min_role="admin",
     )
     target_user_id = parse_uuid_str(user_id, field_name="user_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         members = runtime.data_client.org_request(
@@ -525,13 +521,13 @@ def remove_org_member(
                 "org_id": f"eq.{ctx.org_id}",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not inspect organization memberships.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -567,13 +563,13 @@ def remove_org_member(
                 "user_id": f"eq.{target_user_id}",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not remove organization member.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -689,7 +685,7 @@ def update_org_settings(
         )
 
     patch_body["updated_at"] = datetime.now(timezone.utc).isoformat()
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         updated = runtime.data_client.org_request(
@@ -699,13 +695,13 @@ def update_org_settings(
             params={"id": f"eq.{ctx.org_id}"},
             body=patch_body,
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not update organization settings.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -742,7 +738,7 @@ def list_audit_log(
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="admin")
     offset = _decode_cursor(cursor)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         rows = runtime.data_client.org_request(
@@ -757,13 +753,13 @@ def list_audit_log(
                 "offset": str(offset),
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not retrieve organization audit log.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -800,7 +796,7 @@ def delete_organization_data(
             "Typed confirmation must match the exact organization name.",
         )
 
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         runtime.data_client.org_request(
@@ -809,13 +805,13 @@ def delete_organization_data(
             access_token=caller.access_token,
             params={"org_id": f"eq.{ctx.org_id}"},
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not purge organization data.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",

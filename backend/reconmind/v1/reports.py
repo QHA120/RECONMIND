@@ -7,7 +7,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
 
 from reconmind.core.audit import record_audit_event
-from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
+from reconmind.core.auth import get_runtime, require_authenticated_caller
 from reconmind.core.errors import APIv1Error
 from reconmind.core.org_context import PLAN_LIMITS, parse_uuid_str, require_org_context
 from reconmind.reporting.generator import generate_security_report
@@ -31,7 +31,7 @@ def list_reports(
 ) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     params: dict[str, str] = {
         "select": "id,org_id,project_id,report_type,title,format,"
@@ -59,7 +59,7 @@ def generate_report_v1(
 ) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="analyst")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     org_rows = runtime.data_client.org_request(
         "GET",
@@ -156,7 +156,7 @@ def get_report(request: Request, report_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     rid = parse_uuid_str(report_id, field_name="report_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     rows = runtime.data_client.org_request(
         "GET",
@@ -179,7 +179,7 @@ def download_report(request: Request, report_id: str) -> Response:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     rid = parse_uuid_str(report_id, field_name="report_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     rows = runtime.data_client.org_request(
         "GET",

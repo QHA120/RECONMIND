@@ -7,16 +7,12 @@ from fastapi import APIRouter, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 
 from reconmind.core.audit import record_audit_event
-from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
-from reconmind.core.errors import APIv1Error
+from reconmind.core.auth import get_runtime, require_authenticated_caller
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable
 from reconmind.core.org_context import parse_uuid_str, require_org_context
 from reconmind.enrichment.service import enrich_scan_findings
 from reconmind.importers.detect import MAX_IMPORT_BYTES, ImportValidationError
 from reconmind.importers.pipeline import run_import_pipeline
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
 
 router = APIRouter(tags=["scans"])
 
@@ -69,7 +65,7 @@ async def upload_scan(
         )
     normalized_project_id = parse_uuid_str(raw_project_id, field_name="project_id")
 
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         projects = runtime.data_client.org_request(
@@ -83,13 +79,13 @@ async def upload_scan(
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Access to target project was denied.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -164,7 +160,7 @@ def list_scans_v1(
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     offset = _decode_cursor(cursor)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     params: dict[str, str] = {
         "select": _SCAN_SELECT,
@@ -184,13 +180,13 @@ def list_scans_v1(
             access_token=caller.access_token,
             params=params,
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not list scans.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -210,7 +206,7 @@ def get_scan_v1(request: Request, scan_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     sid = parse_uuid_str(scan_id, field_name="scan_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         rows = runtime.data_client.org_request(
@@ -224,13 +220,13 @@ def get_scan_v1(request: Request, scan_id: str) -> dict[str, Any]:
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not retrieve scan.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -247,7 +243,7 @@ def get_import_job_v1(request: Request, job_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     jid = parse_uuid_str(job_id, field_name="job_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         rows = runtime.data_client.org_request(
@@ -261,13 +257,13 @@ def get_import_job_v1(request: Request, job_id: str) -> dict[str, Any]:
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not retrieve import job.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -285,7 +281,7 @@ def enrich_scan_v1(request: Request, scan_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="analyst")
     sid = parse_uuid_str(scan_id, field_name="scan_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     rows = runtime.data_client.org_request(
         "GET",

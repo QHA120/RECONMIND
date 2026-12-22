@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "reconmind"
 version = "0.1.0"
-description = "RECONMIND Phase 2 CLI MVP"
+description = "Local-first open-source attack surface intelligence & authorized pentest copilot"
 requires-python = ">=3.10"
 dependencies = [
   "fastapi>=0.115.0",
@@ -14,8 +14,6 @@ dependencies = [
   "python-multipart>=0.0.9",
     "python-dotenv>=1.0.1",
     "httpx>=0.27.0,<1",
-    "PyJWT[crypto]>=2.15.1,<3",
-    "cryptography>=45.0.0",
 ]
 
 [project.optional-dependencies]
@@ -26,9 +24,6 @@ dev = [
 ]
 
 
-cloud = [
-    "psycopg[binary,pool]>=3.3.9,<4",
-]
 
 gemini = [
     "google-genai>=3.0.0",

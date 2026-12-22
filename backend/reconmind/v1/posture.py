@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from reconmind.core.audit import record_audit_event
-from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
+from reconmind.core.auth import get_runtime, require_authenticated_caller
 from reconmind.core.errors import APIv1Error, plan_limit_error
 from reconmind.core.org_context import PLAN_LIMITS, parse_uuid_str, require_org_context
 from reconmind.reporting.generator import generate_security_report
@@ -28,7 +28,7 @@ class CreatePostureShareRequest(BaseModel):
 def list_posture_shares(request: Request) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     rows = runtime.data_client.org_request(
         "GET",
@@ -61,7 +61,7 @@ def create_posture_share(
             f"Public executive posture shares require the team plan (current plan: {ctx.plan}).",
         )
 
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
     norm_project_id: str | None = None
     project_obj: dict[str, Any] | None = None
     if payload.project_id:
@@ -158,7 +158,7 @@ def revoke_posture_share(request: Request, share_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="analyst")
     sid = parse_uuid_str(share_id, field_name="share_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     now_iso = datetime.now(timezone.utc).isoformat()
     updated = runtime.data_client.org_request(
@@ -187,7 +187,7 @@ def get_public_posture(request: Request, share_token: str) -> dict[str, Any]:
     if len(token) < 24:
         raise APIv1Error(status.HTTP_404_NOT_FOUND, "not_found", "Posture share not found.")
 
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
     anon_key = getattr(runtime.data_client, "anon_key", "") or ""
     result = runtime.data_client.rpc(
         "get_public_posture_share",
@@ -212,7 +212,7 @@ def run_retention_sweep(request: Request, org_id: str) -> dict[str, Any]:
         expected_org_id=org_id,
         min_role="admin",
     )
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     orgs = runtime.data_client.org_request(
         "GET",

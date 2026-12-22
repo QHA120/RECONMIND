@@ -5,13 +5,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from reconmind.api import create_app
+from reconmind.core.errors import DataAPIError
 from reconmind.sqlite_data_client import (
     LOCAL_ORG_ID,
     LOCAL_PROJECT_ID,
     SQLiteDataClient,
 )
 from reconmind.storage import SCHEMA_VERSION, check_database_health
-from reconmind.supabase_data_client import SupabaseDataAPIError
 
 
 def test_local_v1_bootstraps_workspace_without_auth_or_hsts(tmp_path: Path) -> None:
@@ -43,8 +43,7 @@ def test_local_v1_bootstraps_workspace_without_auth_or_hsts(tmp_path: Path) -> N
         assert projects[0]["id"] == LOCAL_PROJECT_ID
 
         sub_resp = client.get("/api/v1/billing/subscription")
-        assert sub_resp.status_code == 200
-        assert sub_resp.json()["plan"] == "team"
+        assert sub_resp.status_code == 404
 
         # Existing storage.py schema version remains untouched alongside v1_ tables.
         assert check_database_health(db_path)["schema_version"] == SCHEMA_VERSION
@@ -169,14 +168,14 @@ def test_sqlite_data_client_filters_types_and_validation(tmp_path: Path) -> None
     # Validation checks reject unknown tables, columns, and operators.
     with pytest.raises(ValueError):
         client.org_request("GET", "not_a_table", access_token="local")
-    with pytest.raises(SupabaseDataAPIError):
+    with pytest.raises(DataAPIError):
         client.org_request(
             "GET",
             "projects",
             access_token="local",
             params={"bad_col": "eq.1"},
         )
-    with pytest.raises(SupabaseDataAPIError):
+    with pytest.raises(DataAPIError):
         client.org_request(
             "GET",
             "projects",
