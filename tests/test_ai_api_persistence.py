@@ -64,7 +64,7 @@ def test_ai_analysis_is_persisted_and_reused_from_cache(tmp_path, monkeypatch):
     _configure_provider(monkeypatch, calls)
 
     database_path = tmp_path / "ai-api-history.sqlite3"
-    client = TestClient(create_app(database_path=database_path))
+    client = TestClient(create_app(database_path=database_path), base_url="http://127.0.0.1")
     scan_id = _save_scan(client)
 
     body = {"confirm_external_analysis": True}
@@ -107,7 +107,7 @@ def test_ai_analysis_is_persisted_and_reused_from_cache(tmp_path, monkeypatch):
 
 
 def test_ai_history_returns_404_for_unknown_scan(tmp_path):
-    client = TestClient(create_app(database_path=tmp_path / "missing.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "missing.sqlite3"), base_url="http://127.0.0.1")
 
     response = client.get("/api/scans/999/ai-analyses")
 

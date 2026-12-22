@@ -21,7 +21,7 @@ def test_local_v1_bootstraps_workspace_without_auth_or_hsts(tmp_path: Path) -> N
     # Creating the app must stay lazy until the first /api/v1/* request.
     assert not db_path.exists()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         health = client.get("/api/health")
         assert health.status_code == 200
         assert "strict-transport-security" not in {
@@ -56,7 +56,7 @@ def test_local_v1_upload_dedupe_projects_orgs_and_no_public_shares(
     fixture = Path(__file__).parent / "fixtures" / "sample_nmap.xml"
     app = create_app(database_path=db_path, web_dir=tmp_path, mode="local")
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         # Legacy local endpoint continues to work cleanly.
         assert client.get("/api/scans").status_code == 200
 

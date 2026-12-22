@@ -24,7 +24,7 @@ def _summary_payload(tmp_path: Path) -> dict:
 
 def test_health_and_empty_history(tmp_path: Path) -> None:
     db_path = tmp_path / "reconmind.sqlite3"
-    client = TestClient(create_app(database_path=db_path))
+    client = TestClient(create_app(database_path=db_path), base_url="http://127.0.0.1")
 
     health = client.get("/api/health")
     assert health.status_code == 200
@@ -44,7 +44,7 @@ def test_health_and_empty_history(tmp_path: Path) -> None:
 def test_database_unavailable_returns_503(tmp_path: Path) -> None:
     invalid_db = tmp_path / "not-a-file"
     invalid_db.mkdir()
-    client = TestClient(create_app(database_path=invalid_db))
+    client = TestClient(create_app(database_path=invalid_db), base_url="http://127.0.0.1")
 
     health = client.get("/api/health")
     assert health.status_code == 503
@@ -54,7 +54,7 @@ def test_database_unavailable_returns_503(tmp_path: Path) -> None:
 
 def test_import_nmap_and_summary_json_list_retrieve_and_duplicate(tmp_path: Path) -> None:
     db_path = tmp_path / "scans.sqlite3"
-    client = TestClient(create_app(database_path=db_path))
+    client = TestClient(create_app(database_path=db_path), base_url="http://127.0.0.1")
 
     nmap_payload = _nmap_payload()
     first = client.post(
@@ -112,7 +112,7 @@ def test_import_nmap_and_summary_json_list_retrieve_and_duplicate(tmp_path: Path
 
 def test_unknown_scan_id_returns_404_without_db_path(tmp_path: Path) -> None:
     db_path = tmp_path / "secret-dir" / "scans.sqlite3"
-    client = TestClient(create_app(database_path=db_path))
+    client = TestClient(create_app(database_path=db_path), base_url="http://127.0.0.1")
 
     res = client.get("/api/scans/999")
     assert res.status_code == 404
@@ -124,7 +124,7 @@ def test_persistence_across_app_restart(tmp_path: Path) -> None:
     nmap_payload = _nmap_payload()
 
     app_one = create_app(database_path=db_path)
-    res_create = TestClient(app_one).post(
+    res_create = TestClient(app_one, base_url="http://127.0.0.1").post(
         "/api/scans",
         json={"filename": "restart_test.json", "artifact": nmap_payload},
     )
@@ -133,7 +133,7 @@ def test_persistence_across_app_restart(tmp_path: Path) -> None:
 
     # Create a fresh FastAPI application instance pointing to the same SQLite DB.
     app_two = create_app(database_path=db_path)
-    client_two = TestClient(app_two)
+    client_two = TestClient(app_two, base_url="http://127.0.0.1")
     listed = client_two.get("/api/scans")
     assert listed.status_code == 200
     assert listed.json()["total"] == 1
@@ -148,7 +148,7 @@ def test_rejects_malformed_json_invalid_structure_traversal_cors_and_oversize(
     tmp_path: Path,
 ) -> None:
     db_path = tmp_path / "security.sqlite3"
-    client = TestClient(create_app(database_path=db_path))
+    client = TestClient(create_app(database_path=db_path), base_url="http://127.0.0.1")
 
     bad_json = client.post(
         "/api/scans",
@@ -209,7 +209,7 @@ def test_rejects_malformed_json_invalid_structure_traversal_cors_and_oversize(
 
 def test_frontend_static_serving_and_csp(tmp_path: Path) -> None:
     db_path = tmp_path / "web_test.sqlite3"
-    client = TestClient(create_app(database_path=db_path))
+    client = TestClient(create_app(database_path=db_path), base_url="http://127.0.0.1")
 
     index = client.get("/")
     assert index.status_code == 200
@@ -267,7 +267,7 @@ def test_v1_database_migrates_cleanly_to_v2(tmp_path: Path) -> None:
     conn.commit()
     conn.close()
 
-    client = TestClient(create_app(database_path=db_path))
+    client = TestClient(create_app(database_path=db_path), base_url="http://127.0.0.1")
     listing = client.get("/api/scans")
     assert listing.status_code == 200
     scans = listing.json()["scans"]
@@ -283,7 +283,7 @@ def test_ai_status_defaults_to_openrouter(tmp_path, monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("RECONMIND_AI_EXTERNAL_ANALYSIS", raising=False)
 
-    client = TestClient(create_app(database_path=tmp_path / "ai-status.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "ai-status.sqlite3"), base_url="http://127.0.0.1")
     response = client.get("/api/ai/status")
 
     assert response.status_code == 200
@@ -301,7 +301,7 @@ def test_ai_status_supports_gemini_alternative(tmp_path, monkeypatch):
     monkeypatch.setenv("RECONMIND_GEMINI_MODEL", "test-gemini-model")
     monkeypatch.setenv("RECONMIND_AI_EXTERNAL_ANALYSIS", "false")
 
-    client = TestClient(create_app(database_path=tmp_path / "gemini-status.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "gemini-status.sqlite3"), base_url="http://127.0.0.1")
     response = client.get("/api/ai/status")
 
     assert response.status_code == 200
@@ -342,7 +342,7 @@ def test_ai_analysis_uses_selected_openrouter_provider(tmp_path, monkeypatch):
         classmethod(fake_from_environment),
     )
 
-    client = TestClient(create_app(database_path=tmp_path / "ai-analysis.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "ai-analysis.sqlite3"), base_url="http://127.0.0.1")
 
     stored = client.post(
         "/api/scans",
@@ -368,7 +368,7 @@ def test_ai_analysis_uses_selected_openrouter_provider(tmp_path, monkeypatch):
 def test_api_rejects_excessive_host_count(tmp_path: Path) -> None:
     from reconmind.api import MAX_HOSTS
 
-    client = TestClient(create_app(database_path=tmp_path / "host-limit.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "host-limit.sqlite3"), base_url="http://127.0.0.1")
     response = client.post(
         "/api/scans",
         json={
@@ -384,7 +384,7 @@ def test_api_rejects_excessive_host_count(tmp_path: Path) -> None:
 def test_api_rejects_excessive_json_depth(tmp_path: Path) -> None:
     from reconmind.api import MAX_JSON_DEPTH
 
-    client = TestClient(create_app(database_path=tmp_path / "depth-limit.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "depth-limit.sqlite3"), base_url="http://127.0.0.1")
     nested = "[" * (MAX_JSON_DEPTH + 1) + "0" + "]" * (MAX_JSON_DEPTH + 1)
     body = (
         '{"filename":"deep.json","artifact":{"hosts":[],"extra":'
@@ -403,7 +403,7 @@ def test_api_rejects_excessive_json_depth(tmp_path: Path) -> None:
 
 
 def test_api_rejects_extreme_json_nesting(tmp_path: Path) -> None:
-    client = TestClient(create_app(database_path=tmp_path / "recursion-limit.sqlite3"))
+    client = TestClient(create_app(database_path=tmp_path / "recursion-limit.sqlite3"), base_url="http://127.0.0.1")
     nested = "[" * 1_100 + "0" + "]" * 1_100
     body = (
         '{"filename":"too-deep.json","artifact":{"hosts":[],"extra":'

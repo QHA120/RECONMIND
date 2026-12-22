@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from reconmind import __version__
 from reconmind.ai import build_ai_analysis_request, run_analysis_provider
 from reconmind.core.errors import APIv1Error
+from reconmind.core.rate_limit import SlidingWindowRateLimiter
 from reconmind.gemini_provider import GeminiProvider, GeminiProviderError
 from reconmind.openrouter_provider import OpenRouterProvider, OpenRouterProviderError
 from reconmind.storage import (
@@ -261,23 +262,188 @@ def validate_artifact_structure(artifact: object) -> dict:
     return artifact
 
 
-def _enforce_same_origin_write(request: Request) -> None:
-    sec_fetch_site = request.headers.get("sec-fetch-site")
-    if sec_fetch_site and sec_fetch_site.lower() not in {"same-origin", "none"}:
+_LOOPBACK_HOST_RE = re.compile(
+    r"^(127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?$"
+)
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+_HTML_CSP = (
+    "base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "
+    "form-action 'self'; connect-src 'self'"
+)
+
+
+def _has_unsafe_header_chars(value: str) -> bool:
+    return any(
+        ch.isspace() or ch == "\\" or ord(ch) < 0x20 or ord(ch) == 0x7F
+        for ch in value
+    )
+
+
+def _parse_loopback_host(
+    raw_host: str,
+    *,
+    scheme: str,
+) -> tuple[str, int] | None:
+    if not raw_host or _has_unsafe_header_chars(raw_host):
+        return None
+    match = _LOOPBACK_HOST_RE.match(raw_host.lower())
+    if match is None:
+        return None
+    host, port_str = match.group(1), match.group(2)
+    if port_str is not None:
+        if port_str.startswith("0"):
+            return None
+        port = int(port_str)
+        if not 1 <= port <= 65535:
+            return None
+    else:
+        port = 443 if scheme.lower() == "https" else 80
+    return (host, port)
+
+
+def _validate_request_host(request: Request) -> tuple[str, int]:
+    host_headers = request.headers.getlist("host")
+    if len(host_headers) != 1:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Host header.",
+        )
+    parsed = _parse_loopback_host(host_headers[0], scheme=request.url.scheme)
+    if parsed is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid or disallowed Host header.",
+        )
+    return parsed
+
+
+def _origin_url_matches(
+    raw_url: str,
+    *,
+    expected_scheme: str,
+    expected_host: tuple[str, int],
+    require_origin_only: bool,
+) -> bool:
+    if not raw_url or raw_url.lower() == "null" or _has_unsafe_header_chars(raw_url):
+        return False
+    parsed = urlparse(raw_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or scheme != expected_scheme:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if require_origin_only and (
+        parsed.path or parsed.params or parsed.query or parsed.fragment
+    ):
+        return False
+    candidate = _parse_loopback_host(parsed.netloc, scheme=scheme)
+    return candidate == expected_host
+
+
+def _enforce_same_origin_request(
+    request: Request,
+    *,
+    expected_host: tuple[str, int],
+    is_write: bool,
+) -> None:
+    expected_scheme = request.url.scheme.lower()
+    fetch_sites = request.headers.getlist("sec-fetch-site")
+    if len(fetch_sites) > 1:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Cross-site write requests are not permitted.",
+            detail=(
+                "Cross-site write requests are not permitted."
+                if is_write
+                else "Cross-site requests are not permitted."
+            ),
         )
-
-    origin = request.headers.get("origin")
-    if origin:
-        parsed = urlparse(origin)
-        request_host = request.headers.get("host", "")
-        if parsed.scheme not in {"http", "https"} or parsed.netloc != request_host:
+    if fetch_sites:
+        site_val = fetch_sites[0].strip().lower()
+        if site_val not in {"same-origin", "none"}:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cross-origin write requests are not permitted.",
+                detail=(
+                    "Cross-site write requests are not permitted."
+                    if is_write
+                    else "Cross-site requests are not permitted."
+                ),
             )
+
+    origins = request.headers.getlist("origin")
+    if len(origins) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Cross-origin write requests are not permitted."
+                if is_write
+                else "Cross-origin requests are not permitted."
+            ),
+        )
+    if origins:
+        if not _origin_url_matches(
+            origins[0],
+            expected_scheme=expected_scheme,
+            expected_host=expected_host,
+            require_origin_only=True,
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Cross-origin write requests are not permitted."
+                    if is_write
+                    else "Cross-origin requests are not permitted."
+                ),
+            )
+        return
+
+    referers = request.headers.getlist("referer")
+    if len(referers) > 1:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Cross-origin write requests are not permitted."
+                if is_write
+                else "Cross-origin requests are not permitted."
+            ),
+        )
+    if referers and not _origin_url_matches(
+        referers[0],
+        expected_scheme=expected_scheme,
+        expected_host=expected_host,
+        require_origin_only=False,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Cross-origin write requests are not permitted."
+                if is_write
+                else "Cross-origin requests are not permitted."
+            ),
+        )
+
+
+def _enforce_same_origin_write(request: Request) -> None:
+    expected_host = _validate_request_host(request)
+    _enforce_same_origin_request(request, expected_host=expected_host, is_write=True)
+
+
+def _apply_security_headers(response: Response, path: str) -> Response:
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+    content_type = response.headers.get("content-type", "").lower()
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Content-Security-Policy"] = (
+            _HTML_CSP if content_type.startswith("text/html") else _API_CSP
+        )
+    else:
+        response.headers["Content-Security-Policy"] = _HTML_CSP
+    return response
 
 
 async def _read_limited_json_body(request: Request) -> dict:
@@ -392,20 +558,39 @@ def create_app(
     )
     fastapi_app.state.mode = selected_mode
     fastapi_app.state.local_runtime = None
+    fastapi_app.state.v1_rate_limiter = SlidingWindowRateLimiter()
 
     @fastapi_app.exception_handler(APIv1Error)
     async def handle_api_v1_error(request: Request, exc: APIv1Error):
         return exc.to_response()
+
     @fastapi_app.middleware("http")
-    async def add_security_headers(request: Request, call_next):
+    async def enforce_boundary_and_headers(request: Request, call_next):
+        path = request.url.path
+        try:
+            expected_host = _validate_request_host(request)
+            method = request.method.upper()
+            if method in _MUTATING_METHODS:
+                _enforce_same_origin_request(
+                    request,
+                    expected_host=expected_host,
+                    is_write=True,
+                )
+            elif path.startswith("/api/"):
+                _enforce_same_origin_request(
+                    request,
+                    expected_host=expected_host,
+                    is_write=False,
+                )
+        except HTTPException as exc:
+            denied = JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail},
+            )
+            return _apply_security_headers(denied, path)
+
         response: Response = await call_next(request)
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        if request.url.path.startswith("/api/"):
-            response.headers["Cache-Control"] = "no-store"
-        return response
+        return _apply_security_headers(response, path)
 
     from reconmind.sqlite_data_client import LocalRuntime
     from reconmind.v1 import create_v1_router
@@ -443,7 +628,6 @@ def create_app(
 
     @fastapi_app.post("/api/scans")
     async def api_create_scan(request: Request) -> JSONResponse:
-        _enforce_same_origin_write(request)
         body = await _read_limited_json_body(request)
 
         allowed_keys = {"filename", "artifact"}
@@ -540,7 +724,6 @@ def create_app(
         request: Request,
         scan_id: int = ApiPath(..., ge=1),
     ) -> dict:
-        _enforce_same_origin_write(request)
         body = await _read_limited_json_body(request)
 
         if body != {"confirm_external_analysis": True}:
