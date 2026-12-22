@@ -278,6 +278,7 @@ def test_v1_database_migrates_cleanly_to_v2(tmp_path: Path) -> None:
 
 def test_ai_status_defaults_to_openrouter(tmp_path, monkeypatch):
     monkeypatch.delenv("RECONMIND_AI_PROVIDER", raising=False)
+    monkeypatch.delenv("RECONMIND_OPENROUTER_MODEL", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("RECONMIND_AI_EXTERNAL_ANALYSIS", raising=False)
