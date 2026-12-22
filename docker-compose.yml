@@ -2,11 +2,25 @@ services:
   reconmind:
     build: .
     restart: unless-stopped
-    env_file: [.env]
+    env_file:
+      - path: .env
+        required: false
     environment:
-      RECONMIND_MODE: ${RECONMIND_MODE:-local}
+      RECONMIND_MODE: local
       RECONMIND_DB_PATH: /app/data/reconmind.sqlite3
       RECONMIND_AI_PROVIDER: ${RECONMIND_AI_PROVIDER:-openrouter}
       RECONMIND_AI_EXTERNAL_ANALYSIS: ${RECONMIND_AI_EXTERNAL_ANALYSIS:-false}
-    ports: ["${PORT:-8765}:8765"]
-    volumes: ["./data:/app/data"]
+    ports:
+      - "127.0.0.1:${PORT:-8765}:8765"
+    volumes:
+      - "./data:/app/data"
+    read_only: true
+    tmpfs:
+      - "/tmp:size=128m,noexec,nosuid,nodev,mode=1777"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 2.0
