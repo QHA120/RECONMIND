@@ -2,13 +2,9 @@ from __future__ import annotations
 
 from fastapi import Request, status
 
-from reconmind.core.auth import AuthenticatedCaller, get_cloud_runtime
-from reconmind.core.errors import APIv1Error
+from reconmind.core.auth import AuthenticatedCaller, get_runtime
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable
 from reconmind.core.rate_limit import client_ip_from_request
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
 
 
 def record_audit_event(
@@ -20,7 +16,7 @@ def record_audit_event(
     target: str,
 ) -> None:
     """Write an append-only audit_log row under the caller's RLS session."""
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
     ip = client_ip_from_request(request)
 
     try:
@@ -36,13 +32,13 @@ def record_audit_event(
                 "ip": ip,
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "audit_denied",
             "Could not record security audit event.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",

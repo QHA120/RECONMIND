@@ -5,12 +5,8 @@ from uuid import UUID
 
 from fastapi import Request, status
 
-from reconmind.core.auth import AuthenticatedCaller, get_cloud_runtime, is_local_mode
-from reconmind.core.errors import APIv1Error, plan_limit_error
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
+from reconmind.core.auth import AuthenticatedCaller, get_runtime, is_local_mode
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable, plan_limit_error
 
 ROLE_RANK: dict[str, int] = {
     "viewer": 1,
@@ -100,7 +96,7 @@ def require_org_context(
                 "X-Org-Id header must match the target organization ID.",
             )
 
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         membership_rows = runtime.data_client.org_request(
@@ -114,13 +110,13 @@ def require_org_context(
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Access to the requested organization was denied.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -153,13 +149,13 @@ def require_org_context(
                 "limit": "1",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Access to the requested organization was denied.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",

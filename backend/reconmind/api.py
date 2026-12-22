@@ -364,46 +364,26 @@ def create_app(
     *,
     mode: str | None = None,
 ) -> FastAPI:
-    """Create the local or explicitly selected cloud RECONMIND application."""
+    """Create the local-first RECONMIND FastAPI application."""
     requested_mode = (
         os.environ.get("RECONMIND_MODE", "local")
         if mode is None
         else mode
     )
 
-    if not isinstance(requested_mode, str):
-        raise ValueError("RECONMIND_MODE must be 'local' or 'cloud'.")
+    if not isinstance(requested_mode, str) or requested_mode.strip().lower() != "local":
+        raise ValueError("RECONMIND_MODE must be 'local' (cloud mode has been removed).")
 
-    selected_mode = requested_mode.strip().lower()
-    if selected_mode not in {"local", "cloud"}:
-        raise ValueError("RECONMIND_MODE must be 'local' or 'cloud'.")
-
+    selected_mode = "local"
     db_path = _resolve_database_path(database_path)
     static_dir = web_dir if web_dir is not None else DEFAULT_WEB_DIR
 
     @asynccontextmanager
     async def app_lifespan(app: FastAPI):
-        if selected_mode == "local":
-            yield
-            return
-
-        from reconmind.cloud_runtime import create_cloud_runtime
-
-        runtime = await asyncio.to_thread(create_cloud_runtime)
-        app.state.cloud_runtime = runtime
-
-        try:
-            yield
-        finally:
-            app.state.cloud_runtime = None
-            await asyncio.to_thread(runtime.close)
+        yield
 
     fastapi_app = FastAPI(
-        title=(
-            "RECONMIND Cloud API"
-            if selected_mode == "cloud"
-            else "RECONMIND Local API"
-        ),
+        title="RECONMIND Local API",
         version=__version__,
         docs_url=None,
         redoc_url=None,
@@ -411,7 +391,6 @@ def create_app(
         lifespan=app_lifespan,
     )
     fastapi_app.state.mode = selected_mode
-    fastapi_app.state.cloud_runtime = None
     fastapi_app.state.local_runtime = None
 
     @fastapi_app.exception_handler(APIv1Error)
@@ -424,31 +403,9 @@ def create_app(
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        if selected_mode == "cloud":
-            response.headers["Strict-Transport-Security"] = (
-                "max-age=63072000; includeSubDomains; preload"
-            )
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
-
-    if selected_mode == "cloud":
-        from reconmind.cloud_api import create_cloud_auth_router
-        from reconmind.cloud_data_api import create_cloud_data_router
-        from reconmind.v1 import create_v1_router
-
-        fastapi_app.include_router(create_cloud_auth_router())
-        fastapi_app.include_router(create_cloud_data_router())
-        fastapi_app.include_router(create_v1_router())
-
-        if static_dir.is_dir():
-            fastapi_app.mount(
-                "/",
-                StaticFiles(directory=str(static_dir), html=True),
-                name="dashboard",
-            )
-
-        return fastapi_app
 
     from reconmind.sqlite_data_client import LocalRuntime
     from reconmind.v1 import create_v1_router

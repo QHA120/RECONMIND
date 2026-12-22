@@ -27,7 +27,6 @@
     copilotBusy: false,
     reports: [],
     activeReport: null,
-    subscription: null,
     postureShares: [],
     selectedFindingIdx: -1,
     inspectedFinding: null,
@@ -212,7 +211,6 @@
     state.copilotScopeKey = "";
     state.reports = [];
     state.activeReport = null;
-    state.subscription = null;
     state.postureShares = [];
     state.scans = [];
     state.activeModal = null;
@@ -444,7 +442,6 @@
       apiV1("/api/v1/assets"),
       apiV1(`/api/v1/attack/matrix?${aParams.toString()}`),
       apiV1(`/api/v1/reports?${aParams.toString()}`),
-      apiV1("/api/v1/billing/subscription"),
       apiV1("/api/v1/posture/shares"),
       apiV1(`/api/v1/scans?${aParams.toString()}`),
     ]);
@@ -453,9 +450,8 @@
     const assetsRes = pick(1);
     const attackRes = pick(2);
     const reportsRes = pick(3);
-    const subRes = settled[4].status === "fulfilled" ? settled[4].value : null;
-    const sharesRes = pick(5);
-    const scansRes = pick(6);
+    const sharesRes = pick(4);
+    const scansRes = pick(5);
 
     const firstRejected = settled.find((r) => r.status === "rejected");
     if (firstRejected && settled.every((r) => r.status === "rejected")) {
@@ -467,7 +463,6 @@
     state.assets = Array.isArray(assetsRes.assets) ? assetsRes.assets : [];
     state.attackTactics = Array.isArray(attackRes.tactics) ? attackRes.tactics : [];
     state.reports = Array.isArray(reportsRes.reports) ? reportsRes.reports : [];
-    state.subscription = subRes;
     state.postureShares = Array.isArray(sharesRes.shares) ? sharesRes.shares : [];
     state.scans = Array.isArray(scansRes.scans) ? scansRes.scans : [];
     if (
@@ -832,20 +827,6 @@
       state.activeReport = res.report || null;
       setBanner(`Created report: ${res.report.title}`, "success");
       await refreshWorkspaceData();
-    } catch (err) {
-      setBanner(err.message, "error");
-    }
-  }
-
-  async function switchOrgPlan(plan) {
-    if (!state.orgId) return;
-    try {
-      await apiV1("/api/v1/billing/plan", {
-        method: "PATCH",
-        body: JSON.stringify({ plan }),
-      });
-      setBanner(`Switched workspace plan to ${plan.toUpperCase()}.`, "success");
-      await loadOrgsAndProjects();
     } catch (err) {
       setBanner(err.message, "error");
     }
@@ -1256,8 +1237,8 @@
       (sum, a) => sum + (Array.isArray(a.services) ? a.services.length : 0),
       0
     );
-    const curPlan = ((state.subscription && state.subscription.plan) || "free").toUpperCase();
-    const uStats = (state.subscription && state.subscription.usage) || {};
+    const curPlan = "OSS";
+    const uStats = {};
 
     const kpiGrid = el("div", "v1-kpi-grid");
     const kpis = [
@@ -1961,38 +1942,22 @@
     intro.appendChild(introText);
     container.appendChild(intro);
 
-    const curPlanRaw = ((state.subscription && state.subscription.plan) || "free").toLowerCase();
-    const curPlan = curPlanRaw.toUpperCase();
-    const uStats = (state.subscription && state.subscription.usage) || {};
-
     const grid = el("div", "v1-settings-grid");
 
-    // Card 1: Subscription & Quotas
+    // Card 1: Local Open-Source Edition
     const planCard = el("div", "v1-settings-card");
     const planTop = el("div");
-    planTop.appendChild(el("h4", "v1-settings-card-title", `Subscription Plan • ${curPlan}`));
+    planTop.appendChild(
+      el("h4", "v1-settings-card-title", "Open-Source Edition • Local SQLite")
+    );
     planTop.appendChild(
       el(
         "p",
         "v1-settings-card-sub",
-        `Billing period usage: ${uStats.scans_used || 0} scans ingested • ${uStats.ai_calls_used || 0} AI assistant queries`
+        "All scanning, enrichment, reporting, and copilot features run locally with no quotas or billing."
       )
     );
     planCard.appendChild(planTop);
-
-    const planBtns = el("div", "v1-filter-bar");
-    for (const pName of ["free", "pro", "team"]) {
-      const isCurrent = pName === curPlanRaw;
-      const pBtn = el(
-        "button",
-        `v1-btn v1-btn-plan v1-btn-sm${isCurrent ? " is-current" : ""}`,
-        isCurrent ? `${pName.toUpperCase()} ✓` : pName.toUpperCase()
-      );
-      pBtn.type = "button";
-      pBtn.addEventListener("click", () => switchOrgPlan(pName));
-      planBtns.appendChild(pBtn);
-    }
-    planCard.appendChild(planBtns);
     grid.appendChild(planCard);
 
     // Card 2: External Posture Sharing & Retention Governance

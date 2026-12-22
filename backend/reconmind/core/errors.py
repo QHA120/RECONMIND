@@ -42,3 +42,19 @@ def plan_limit_error(limit_name: str, detail: str) -> APIv1Error:
         f"Plan limit reached ({limit_name}): {detail} Upgrade at /settings/billing.",
         upgrade_url="/settings/billing",
     )
+
+
+class DataAPIUnavailable(Exception):
+    """The local data store could not be reached or returned unusable data."""
+
+
+class DataAPIError(Exception):
+    """The local data store rejected a request."""
+
+    def __init__(self, status_code: int, code: str | None = None) -> None:
+        self.status_code = status_code
+        self.code = code
+        safe_code = code if code else "unknown"
+        super().__init__(
+            f"Data store rejected the request (HTTP {status_code}, code {safe_code})."
+        )

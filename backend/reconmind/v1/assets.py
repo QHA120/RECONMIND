@@ -8,14 +8,10 @@ from fastapi import APIRouter, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from reconmind.core.audit import record_audit_event
-from reconmind.core.auth import get_cloud_runtime, require_authenticated_caller
-from reconmind.core.errors import APIv1Error
+from reconmind.core.auth import get_runtime, require_authenticated_caller
+from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable
 from reconmind.core.org_context import parse_uuid_str, require_org_context
 from reconmind.scoring.priority import compute_priority_breakdown
-from reconmind.supabase_data_client import (
-    SupabaseDataAPIError,
-    SupabaseDataAPIUnavailable,
-)
 
 router = APIRouter(tags=["assets"])
 
@@ -131,7 +127,7 @@ def list_assets(
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     offset = _decode_cursor(cursor)
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     params: dict[str, str] = {
         "select": "*",
@@ -148,13 +144,13 @@ def list_assets(
             access_token=caller.access_token,
             params=params,
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not list assets.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -194,7 +190,7 @@ def get_asset(request: Request, asset_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     aid = parse_uuid_str(asset_id, field_name="asset_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         assets = runtime.data_client.org_request(
@@ -222,13 +218,13 @@ def get_asset(request: Request, asset_id: str) -> dict[str, Any]:
                 "order": "priority_score.desc",
             },
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not retrieve asset.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -276,7 +272,7 @@ def update_asset(
         )
 
     patch_body["updated_at"] = datetime.now(timezone.utc).isoformat()
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         updated = runtime.data_client.org_request(
@@ -286,13 +282,13 @@ def update_asset(
             params={"id": f"eq.{aid}", "org_id": f"eq.{ctx.org_id}"},
             body=patch_body,
         )
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not update asset.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",
@@ -352,7 +348,7 @@ def bulk_update_assets(
         parse_uuid_str(raw_id, field_name="asset_ids") for raw_id in payload.asset_ids
     ]
     patch_body["updated_at"] = datetime.now(timezone.utc).isoformat()
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     updated_count = 0
     rescored_total = 0
@@ -390,7 +386,7 @@ def get_asset_timeline(request: Request, asset_id: str) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="viewer")
     aid = parse_uuid_str(asset_id, field_name="asset_id")
-    runtime = get_cloud_runtime(request)
+    runtime = get_runtime(request)
 
     try:
         assets = runtime.data_client.org_request(
@@ -415,13 +411,13 @@ def get_asset_timeline(request: Request, asset_id: str) -> dict[str, Any]:
         )
     except APIv1Error:
         raise
-    except SupabaseDataAPIError as exc:
+    except DataAPIError as exc:
         raise APIv1Error(
             status.HTTP_403_FORBIDDEN,
             "forbidden",
             "Could not retrieve asset timeline.",
         ) from exc
-    except SupabaseDataAPIUnavailable as exc:
+    except DataAPIUnavailable as exc:
         raise APIv1Error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "database_unavailable",

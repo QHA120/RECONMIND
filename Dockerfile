@@ -5,7 +5,7 @@ RUN useradd -r -m reconmind
 COPY pyproject.toml README.md ./
 COPY backend ./backend
 COPY web ./web
-RUN pip install --no-cache-dir -e ".[cloud,gemini]" && mkdir -p /app/data && chown -R reconmind:reconmind /app
+RUN pip install --no-cache-dir -e ".[gemini]" && mkdir -p /app/data && chown -R reconmind:reconmind /app
 USER reconmind
 EXPOSE 8765
 CMD ["uvicorn","reconmind.api:create_app","--factory","--host","0.0.0.0","--port","8765","--proxy-headers"]
