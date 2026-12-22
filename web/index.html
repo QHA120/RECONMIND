@@ -13,7 +13,19 @@
     <script src="cyber-3d.js" defer></script>
     <script src="cyber-hud.js" defer></script>
     <script src="workspace-v1.js" defer></script>
-  </head>
+    <!-- RECONMIND Futuristic Cyber Stack: Fonts + Three.js + tsParticles + GSAP + Lucide -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+  <script defer src="https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/tsparticles@2.12.0/tsparticles.bundle.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/lucide@0.468.0/dist/umd/lucide.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Oxanium:wght@600;700;800&display=swap" rel="stylesheet" />
+</head>
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
 
@@ -27,10 +39,10 @@
           </span>
         </a>
 
-        <p class="eyebrow" id="auth-eyebrow">OPERATOR GATEWAY // LOCAL &amp; CLOUD</p>
-        <h1 id="auth-title">COMMAND ACCESS</h1>
+        <p class="eyebrow" id="auth-eyebrow">RECONMIND ACCOUNT</p>
+        <h1 id="auth-title">Sign in</h1>
         <p id="auth-description" class="auth-description">
-          Authenticate operator credentials to enter 3D topology, SQLite scan triage, and gated analysis workflows.
+          Sign in to access your projects, security scans, and reports.
         </p>
 
         <form id="auth-form" class="auth-form">
@@ -105,7 +117,7 @@
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                 <path d="M12 8v4M12 16h.01"/>
               </svg>
-              <span>Attack Surface</span>
+              <span>Security Issues</span>
               <span id="nav-badge-surface" class="nav-count" hidden>0</span>
             </button>
             <button class="nav-item" type="button" data-view="hosts">
@@ -114,7 +126,7 @@
                 <rect x="2" y="14" width="20" height="6" rx="1.5"/>
                 <path d="M6 7h.01M6 17h.01"/>
               </svg>
-              <span>Host Inventory</span>
+              <span>Devices &amp; Hosts</span>
               <span id="nav-badge-hosts" class="nav-count" hidden>0</span>
             </button>
             <button class="nav-item" type="button" data-view="services">
@@ -131,14 +143,14 @@
                 <circle cx="19" cy="18" r="2.5"/>
                 <path d="M10.5 7.2L6.5 15.8M13.5 7.2l4 8.6M7.5 18h9"/>
               </svg>
-              <span>Network Graph</span>
+              <span>Network Map</span>
             </button>
             <button class="nav-item" type="button" data-view="evidence">
               <svg class="nav-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                 <path d="M14 2v6h6M9 15l2 2 4-4"/>
               </svg>
-              <span>Evidence</span>
+              <span>Scan Details</span>
             </button>
           </div>
 
@@ -223,19 +235,18 @@
         <main id="main-content" class="main-content" tabindex="-1">
           <section id="import-banner" class="import-banner" aria-labelledby="page-title">
             <div class="import-intro">
-              <p class="eyebrow">AUTHORIZED RECONNAISSANCE / READ-ONLY</p>
-              <h2 id="page-title" class="hero-title">Inspect your <span>attack surface.</span></h2>
+              <p class="eyebrow">NETWORK &amp; SECURITY SCANNER VIEWER</p>
+              <h2 id="page-title" class="hero-title">Review your <span>network &amp; security scans.</span></h2>
               <p id="intro-copy" class="intro-copy">
-                Analyze imported Nmap scan JSON and RECONMIND summary artifacts locally in your browser.
-                No network requests, no uploads, and no active scanning.
+                Open a scan file to view discovered devices, open ports, and security issues in plain language.
               </p>
             </div>
 
             <div id="dropzone" class="upload-panel">
-              <input id="scan-file" type="file" accept=".json,application/json">
+              <input id="scan-file" type="file">
               <label class="upload-button" for="scan-file">
                 <span class="upload-icon" aria-hidden="true">+</span>
-                <span>Choose JSON artifact</span>
+                <span>Choose scan artifact</span>
               </label>
               <div class="upload-copy">
                 <strong id="file-name">No artifact selected</strong>
@@ -290,8 +301,8 @@
           <section id="history-panel" class="glass-card history-panel" aria-labelledby="history-title">
             <div class="card-head history-head">
               <div>
-                <p class="eyebrow">PERSISTENT SCAN HISTORY</p>
-                <h2 id="history-title">Stored local scans</h2>
+                <p class="eyebrow">SAVED SCANS</p>
+                <h2 id="history-title">Recent scans</h2>
               </div>
               <div class="history-head-controls">
                 <span id="api-status-badge" class="status-badge status-unknown">Checking API...</span>
@@ -343,8 +354,8 @@
             <section id="view-overview" class="view-panel" data-view-panel="overview" aria-labelledby="dashboard-title">
               <div class="section-title">
                 <div>
-                  <p class="eyebrow">SCAN OVERVIEW</p>
-                  <h2 id="dashboard-title">Telemetry &amp; surface distribution</h2>
+                  <p class="eyebrow">SUMMARY</p>
+                  <h2 id="dashboard-title">Scan summary</h2>
                 </div>
                 <div class="section-actions">
                   <button class="btn btn-secondary btn-sm" type="button" data-jump-view="hosts">Open Host Inventory</button>
@@ -413,8 +424,8 @@
                 aria-labelledby="ai-analysis-title">
                 <div class="card-head ai-analysis-head">
                   <div>
-                    <p class="eyebrow">AI-ASSISTED SECURITY REVIEW</p>
-                    <h3 id="ai-analysis-title">AI Security Analysis</h3>
+                    <p class="eyebrow">ASSISTANT</p>
+                    <h3 id="ai-analysis-title">AI Scan Summary</h3>
                   </div>
                 </div>
 
@@ -592,8 +603,8 @@
             <section id="view-surface" class="view-panel" data-view-panel="surface" aria-labelledby="surface-title" hidden>
               <div class="section-title">
                 <div>
-                  <p class="eyebrow">PASSIVE OBSERVATION RULES</p>
-                  <h2 id="surface-title">Attack surface review</h2>
+                  <p class="eyebrow">SECURITY CHECKS</p>
+                  <h2 id="surface-title">Security issues &amp; exposure</h2>
                 </div>
               </div>
 
@@ -612,8 +623,8 @@
               <section class="results glass-card" aria-labelledby="results-title">
                 <div class="results-heading">
                   <div>
-                    <p class="eyebrow">FILTERS &amp; SORT</p>
-                    <h2 id="results-title">Host inventory</h2>
+                    <p class="eyebrow">DEVICES</p>
+                    <h2 id="results-title">Devices &amp; hosts</h2>
                   </div>
                   <div class="inventory-counters">
                     <span class="counter-pill">
@@ -676,8 +687,8 @@
             <section id="view-services" class="view-panel" data-view-panel="services" aria-labelledby="services-title" hidden>
               <div class="section-title">
                 <div>
-                  <p class="eyebrow">ENDPOINT CATALOG</p>
-                  <h2 id="services-title">Observed open services</h2>
+                  <p class="eyebrow">NETWORK PORTS</p>
+                  <h2 id="services-title">Open ports &amp; services</h2>
                 </div>
                 <span id="services-count-label" class="card-hint">0 endpoints</span>
               </div>
@@ -730,8 +741,8 @@
             <section id="view-graph" class="view-panel" data-view-panel="graph" aria-labelledby="graph-title" hidden>
               <div class="section-title">
                 <div>
-                  <p class="eyebrow">OBSERVED TOPOLOGY</p>
-                  <h2 id="graph-title">Artifact relationship graph</h2>
+                  <p class="eyebrow">CONNECTIONS</p>
+                  <h2 id="graph-title">Network map</h2>
                 </div>
                 <div class="graph-legend" aria-label="Node legend">
                   <span class="legend-item"><span class="legend-dot dot-cyan"></span> Host</span>
@@ -803,8 +814,8 @@
             <section id="view-evidence" class="view-panel" data-view-panel="evidence" aria-labelledby="evidence-title" hidden>
               <div class="section-title">
                 <div>
-                  <p class="eyebrow">PROVENANCE &amp; PASSIVE VALIDATION</p>
-                  <h2 id="evidence-title">Artifact evidence</h2>
+                  <p class="eyebrow">FILE VERIFICATION</p>
+                  <h2 id="evidence-title">Scan details</h2>
                 </div>
               </div>
 
@@ -838,8 +849,8 @@
             <section id="view-reports" class="view-panel" data-view-panel="reports" aria-labelledby="reports-title" hidden>
               <div class="section-title">
                 <div>
-                  <p class="eyebrow">DOCUMENTATION</p>
-                  <h2 id="reports-title">Local report export</h2>
+                  <p class="eyebrow">EXPORT</p>
+                  <h2 id="reports-title">Download reports</h2>
                 </div>
               </div>
 
@@ -899,8 +910,8 @@
           <section id="view-settings" class="view-panel" data-view-panel="settings" aria-labelledby="settings-title" hidden>
             <div class="section-title">
               <div>
-                <p class="eyebrow">LOCAL PREFERENCES &amp; BOUNDARIES</p>
-                <h2 id="settings-title">Viewer settings</h2>
+                <p class="eyebrow">PREFERENCES</p>
+                <h2 id="settings-title">Settings</h2>
               </div>
             </div>
 

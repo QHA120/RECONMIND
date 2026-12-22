@@ -359,14 +359,18 @@
           keywords: "hosts ip mac inventory table",
           run: () => jumpView("hosts", "Host Inventory"),
         },
-        {
-          group: "NAVIGATION",
-          title: "Services",
-          sub: "Open ports, protocols, products, and banners",
-          tag: "VIEW",
-          keywords: "services ports tcp udp banners",
-          run: () => jumpView("services", "Services"),
-        },
+        ...(document.body.classList.contains("v1-cloud-active")
+          ? []
+          : [
+              {
+                group: "NAVIGATION",
+                title: "Services",
+                sub: "Open ports, protocols, products, and banners",
+                tag: "VIEW",
+                keywords: "services ports tcp udp banners",
+                run: () => jumpView("services", "Services"),
+              },
+            ]),
         {
           group: "NAVIGATION",
           title: "Network Graph",
@@ -375,14 +379,18 @@
           keywords: "network graph map links",
           run: () => jumpView("graph", "Network Graph"),
         },
-        {
-          group: "NAVIGATION",
-          title: "Evidence",
-          sub: "Artifact integrity, hashes, and provenance details",
-          tag: "VIEW",
-          keywords: "evidence hash sha256 provenance",
-          run: () => jumpView("evidence", "Evidence"),
-        },
+        ...(document.body.classList.contains("v1-cloud-active")
+          ? []
+          : [
+              {
+                group: "NAVIGATION",
+                title: "Evidence",
+                sub: "Artifact integrity, hashes, and provenance details",
+                tag: "VIEW",
+                keywords: "evidence hash sha256 provenance",
+                run: () => jumpView("evidence", "Evidence"),
+              },
+            ]),
         {
           group: "NAVIGATION",
           title: "Reports",

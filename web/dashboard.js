@@ -319,7 +319,7 @@ async function apiFetch(url, options = {}) {
     ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
     !authEndpoint
   ) {
-    const csrf = readCookie("__Host-reconmind_csrf");
+    const csrf = (readCookie("__Host-reconmind_csrf") || readCookie("reconmind_csrf"));
 
     if (!csrf) {
       throw new Error(
@@ -420,6 +420,9 @@ function handleCloudLoggedOut(message = "") {
   clearDashboard();
   updateCloudAccountUi(null);
   updateApiConnectionUi(false);
+  if (typeof window.__v1SyncAuthState === "function") {
+    window.__v1SyncAuthState(false);
+  }
 
   if (message) {
     setAuthStatus(message, "info");
@@ -473,7 +476,7 @@ async function submitCloudAuth(event) {
       );
     }
 
-    const csrf = readCookie("__Host-reconmind_csrf");
+    const csrf = (readCookie("__Host-reconmind_csrf") || readCookie("reconmind_csrf"));
 
     if (!csrf) {
       throw new Error(
@@ -491,6 +494,9 @@ async function submitCloudAuth(event) {
     els.authForm.reset();
     setAuthStatus("");
 
+    if (typeof window.__v1SyncAuthState === "function") {
+      await window.__v1SyncAuthState(true);
+    }
     await refreshScanHistory();
     showToast("Signed in to your cloud workspace.", "success");
   } catch (error) {
@@ -1409,6 +1415,11 @@ function openMobileSidebar() {
 }
 
 function switchView(viewName) {
+  const isCloudModeActive = document.body.classList.contains("v1-cloud-active");
+  if (isCloudModeActive) {
+    if (viewName === "services") viewName = "hosts";
+    if (viewName === "evidence") viewName = "surface";
+  }
   if (!VIEW_TITLES[viewName]) {
     return;
   }
@@ -1427,8 +1438,10 @@ function switchView(viewName) {
     }
   });
 
+  const isCloudWorkspace = document.body.classList.contains("v1-cloud-active");
   const hasArtifact = Boolean(state.loadedArtifact);
-  const needsArtifact = !hasArtifact &&
+  const canShowWorkspace = hasArtifact || isCloudWorkspace;
+  const needsArtifact = !canShowWorkspace &&
     viewName !== "overview" &&
     viewName !== "settings";
 
@@ -1441,7 +1454,7 @@ function switchView(viewName) {
     reports: "Generate a report using information from the loaded scan artifact.",
   };
 
-  els.emptyState.hidden = hasArtifact || viewName !== "overview";
+  els.emptyState.hidden = canShowWorkspace || viewName !== "overview";
   els.noArtifactNotice.hidden = !needsArtifact;
 
   if (needsArtifact) {
@@ -1458,7 +1471,7 @@ function switchView(viewName) {
   els.historyPanel.hidden = viewName !== "overview";
 
   // Settings remains accessible without a scan. All data views require one.
-  els.dashboard.hidden = !hasArtifact && viewName !== "settings";
+  els.dashboard.hidden = !canShowWorkspace && viewName !== "settings";
 
   if (hasArtifact && viewName === "overview") {
     renderCharts(state.loadedArtifact);
@@ -1470,7 +1483,7 @@ function switchView(viewName) {
     if (panelView === "settings") {
       panel.hidden = viewName !== "settings";
     } else {
-      panel.hidden = !hasArtifact || panelView !== viewName;
+      panel.hidden = !canShowWorkspace || panelView !== viewName;
     }
   });
 
@@ -4046,7 +4059,7 @@ async function refreshScanHistory() {
         return;
       }
 
-      const csrf = readCookie("__Host-reconmind_csrf");
+      const csrf = (readCookie("__Host-reconmind_csrf") || readCookie("reconmind_csrf"));
 
       if (!csrf) {
         handleCloudLoggedOut(
@@ -4061,6 +4074,9 @@ async function refreshScanHistory() {
       els.authScreen.hidden = true;
       document.body.classList.remove("cloud-auth-locked");
       updateCloudAccountUi(sessionData.user);
+      if (typeof window.__v1SyncAuthState === "function") {
+        window.__v1SyncAuthState(true);
+      }
     } else {
       state.isAuthenticated = false;
       state.csrfToken = null;
