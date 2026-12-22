@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 
 from fastapi import Request, status
 
@@ -10,18 +10,29 @@ from reconmind.core.errors import APIv1Error
 
 
 class SlidingWindowRateLimiter:
-    """Thread-safe in-memory per-key sliding-window rate limiter."""
+    """Thread-safe bounded in-memory per-key sliding-window rate limiter."""
 
     def __init__(
         self,
         *,
         max_requests: int = 120,
         window_seconds: float = 60.0,
+        max_keys: int = 1024,
     ) -> None:
         self.max_requests = max_requests
         self.window_seconds = window_seconds
-        self._buckets: dict[str, deque[float]] = {}
+        self.max_keys = max(1, max_keys)
+        self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
         self._lock = threading.Lock()
+
+    def _prune_expired(self, cutoff: float) -> None:
+        stale = [
+            key
+            for key, bucket in self._buckets.items()
+            if not bucket or bucket[-1] <= cutoff
+        ]
+        for key in stale:
+            self._buckets.pop(key, None)
 
     def check(self, key: str) -> None:
         now = time.monotonic()
@@ -30,8 +41,14 @@ class SlidingWindowRateLimiter:
         with self._lock:
             bucket = self._buckets.get(key)
             if bucket is None:
+                if len(self._buckets) >= self.max_keys:
+                    self._prune_expired(cutoff)
+                while len(self._buckets) >= self.max_keys:
+                    self._buckets.popitem(last=False)
                 bucket = deque()
                 self._buckets[key] = bucket
+            else:
+                self._buckets.move_to_end(key)
 
             while bucket and bucket[0] <= cutoff:
                 bucket.popleft()
@@ -53,11 +70,7 @@ DEFAULT_V1_RATE_LIMITER = SlidingWindowRateLimiter(
 
 
 def client_ip_from_request(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded.strip():
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first[:64]
+    """Return direct peer address; never trust X-Forwarded-For in local mode."""
     if request.client and request.client.host:
         return request.client.host[:64]
     return "unknown"

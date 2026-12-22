@@ -47,7 +47,7 @@ def test_local_mode_is_default_and_registers_v1_without_cloud_routes(
     assert not any(path.endswith("/auth/login") for path, _ in routes)
     assert not any(path.endswith("/billing/subscription") for path, _ in routes)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get("/api/v1/orgs").status_code == 200
         assert client.get("/api/v1/projects").status_code == 200
         assert client.post("/api/v1/scans/upload").status_code == 422
