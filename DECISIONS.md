@@ -54,3 +54,14 @@
 2. **Grounded Citations & Monthly Plan Quotas**
    - Every copilot turn validates citations against active org/project findings (`[F-001]`, ...) and enforces `usage_counters.ai_calls_used` against plan quotas (`10/mo` Free, `300/mo` Pro, unlimited Team).
    - `POST /api/v1/reports/generate` and `GET /api/v1/reports/{id}/download` render Executive Briefings and Technical Dossiers in Markdown, printable HTML, or JSON with forced RLS.
+
+
+## Phase 4 — Billing, Shared Posture Pages & Retention Governance
+
+1. **Plan Entitlements & Stripe Webhook Verification (`backend/reconmind/v1/billing.py`)**
+   - `GET /api/v1/billing/subscription` and `POST /api/v1/billing/checkout` manage organization tier limits (`free`, `pro`, `team`) and live monthly usage counters.
+   - `POST /api/v1/billing/webhook` verifies `Stripe-Signature` HMAC-SHA256 digests within a 5-minute replay window and downgrades canceled subscriptions to `free`.
+
+2. **Public Executive Posture Shares & Retention Sweep (`backend/reconmind/v1/posture.py`)**
+   - `POST /api/v1/posture/shares` is gated to the `team` plan (`HTTP 402 plan_limit` on lower tiers) and publishes a sanitized aggregate posture snapshot via `SECURITY DEFINER` RPC `get_public_posture_share(p_token)` without exposing internal host IPs or raw finding records.
+   - `POST /api/v1/orgs/{org_id}/retention/sweep` enforces `retention_days` across scans, AI threads, and reports and logs an append-only `org.retention_sweep` audit event.

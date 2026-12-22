@@ -27,6 +27,7 @@ _ALLOWED_ORG_TABLES = frozenset({
     "ai_threads",
     "ai_messages",
     "reports",
+    "posture_shares",
 })
 
 _ALLOWED_METHODS = frozenset({"GET", "POST"})
