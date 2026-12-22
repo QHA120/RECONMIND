@@ -666,3 +666,85 @@ def test_login_allows_loopback_http_and_blocks_remote_http():
             headers={"Origin": "http://example.com"},
         )
         assert blocked.status_code == 403
+
+
+def test_dev_cookies_ignored_outside_loopback_http():
+    import pytest
+    from starlette.requests import Request
+    from reconmind.core.auth import (
+        is_loopback_http,
+        read_csrf_cookie,
+        read_session_cookie,
+        require_authenticated_caller,
+    )
+    from reconmind.core.errors import APIv1Error
+
+    def _make_req(scheme: str, host: str, cookie_header: str = "", app=None) -> Request:
+        headers = [(b"host", host.encode("latin-1"))]
+        if cookie_header:
+            headers.append((b"cookie", cookie_header.encode("latin-1")))
+        return Request(
+            {
+                "type": "http",
+                "asgi": {"version": "3.0"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": scheme,
+                "path": "/api/v1/orgs",
+                "raw_path": b"/api/v1/orgs",
+                "query_string": b"",
+                "headers": headers,
+                "client": ("127.0.0.1", 12345),
+                "app": app,
+            }
+        )
+
+    assert is_loopback_http(_make_req("http", "127.0.0.1:8000")) is True
+    assert is_loopback_http(_make_req("http", "localhost:8000")) is True
+    assert is_loopback_http(_make_req("http", "[::1]:8000")) is True
+    assert is_loopback_http(_make_req("https", "127.0.0.1:8000")) is False
+    assert is_loopback_http(_make_req("https", "app.example.com")) is False
+    assert is_loopback_http(_make_req("http", "example.com")) is False
+    assert is_loopback_http(_make_req("http", "evil.com@127.0.0.1:8000")) is False
+    assert is_loopback_http(_make_req("http", "[invalid")) is False
+
+    app, _ = make_test_app()
+    with TestClient(app, base_url="http://127.0.0.1:8000") as local_client:
+        login = local_client.post(
+            "/api/auth/login",
+            json=LOGIN_BODY,
+            headers={"Origin": "http://127.0.0.1:8000"},
+        )
+        assert login.status_code == 200
+        dev_session = local_client.cookies.get("reconmind_session")
+        dev_csrf = local_client.cookies.get("reconmind_csrf")
+        assert dev_session and dev_csrf
+        assert local_client.get("/api/auth/session").json()["authenticated"] is True
+
+    dev_cookies = {"reconmind_session": dev_session, "reconmind_csrf": dev_csrf}
+    cookie_header = f"reconmind_session={dev_session}; reconmind_csrf={dev_csrf}"
+
+    # Direct helper + core/auth.py enforcement
+    loopback_req = _make_req("http", "127.0.0.1:8000", cookie_header, app=app)
+    assert read_session_cookie(loopback_req) == dev_session
+    assert read_csrf_cookie(loopback_req) == dev_csrf
+    assert require_authenticated_caller(loopback_req).user_id
+
+    for bad_url in (
+        "https://app.example.com",
+        "https://127.0.0.1:8000",
+        "http://example.com",
+    ):
+        scheme, host = bad_url.split("://", 1)
+        bad_req = _make_req(scheme, host, cookie_header, app=app)
+        assert read_session_cookie(bad_req) == ""
+        assert read_csrf_cookie(bad_req) == ""
+        with pytest.raises(APIv1Error) as exc_info:
+            require_authenticated_caller(bad_req)
+        assert exc_info.value.status_code == 401
+
+        with TestClient(app, base_url=bad_url) as client:
+            client.cookies.update(dev_cookies)
+            resp = client.get("/api/auth/session")
+            assert resp.status_code == 200
+            assert resp.json()["authenticated"] is False

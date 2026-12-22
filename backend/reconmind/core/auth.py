@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from fastapi import Request, status
 
@@ -9,6 +10,43 @@ from reconmind.auth import AuthServiceUnavailable, InvalidAccessToken
 from reconmind.core.errors import APIv1Error
 from reconmind.core.rate_limit import enforce_rate_limit
 from reconmind.session_repository import SessionRepositoryError
+
+SESSION_COOKIE = "__Host-reconmind_session"
+CSRF_COOKIE = "__Host-reconmind_csrf"
+DEV_SESSION_COOKIE = "reconmind_session"
+DEV_CSRF_COOKIE = "reconmind_csrf"
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_loopback_http(request: Request) -> bool:
+    if request.url.scheme != "http":
+        return False
+    host_header = request.headers.get("host", "")
+    if not host_header or any(ch in host_header for ch in ("@", "/", "\\", "?")):
+        return False
+    try:
+        hostname = (urlsplit(f"http://{host_header}").hostname or "").lower()
+    except ValueError:
+        return False
+    return hostname in _LOOPBACK_HOSTS
+
+
+def read_session_cookie(request: Request) -> str:
+    cookie = request.cookies.get(SESSION_COOKIE, "")
+    if cookie:
+        return cookie
+    if is_loopback_http(request):
+        return request.cookies.get(DEV_SESSION_COOKIE, "")
+    return ""
+
+
+def read_csrf_cookie(request: Request) -> str:
+    cookie = request.cookies.get(CSRF_COOKIE, "")
+    if cookie:
+        return cookie
+    if is_loopback_http(request):
+        return request.cookies.get(DEV_CSRF_COOKIE, "")
+    return ""
 
 
 @dataclass(frozen=True)
@@ -72,11 +110,7 @@ def require_authenticated_caller(request: Request) -> AuthenticatedCaller:
             access_token=bearer_token,
         )
 
-    session_cookie = (
-        request.cookies.get("__Host-reconmind_session")
-        or request.cookies.get("reconmind_session")
-        or ""
-    )
+    session_cookie = read_session_cookie(request)
     if session_cookie:
         try:
             snapshot = runtime.sessions.get_active_session(session_cookie)

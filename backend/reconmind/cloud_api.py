@@ -30,11 +30,15 @@ from reconmind.supabase_auth_client import (
     AuthSignupResult,
 )
 
-SESSION_COOKIE = "__Host-reconmind_session"
-CSRF_COOKIE = "__Host-reconmind_csrf"
-DEV_SESSION_COOKIE = "reconmind_session"
-DEV_CSRF_COOKIE = "reconmind_csrf"
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
+from reconmind.core.auth import (
+    CSRF_COOKIE,
+    DEV_CSRF_COOKIE,
+    DEV_SESSION_COOKIE,
+    SESSION_COOKIE,
+    is_loopback_http as _is_loopback_http,
+    read_csrf_cookie as _read_csrf_cookie,
+    read_session_cookie as _read_session_cookie,
+)
 
 SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
@@ -56,30 +60,6 @@ def _runtime(request: Request):
             detail="Cloud services are unavailable.",
         )
     return runtime
-
-
-def _is_loopback_http(request: Request) -> bool:
-    if request.url.scheme != "http":
-        return False
-    host_header = request.headers.get("host", "")
-    hostname = (urlsplit(f"http://{host_header}").hostname or "").lower()
-    return hostname in _LOOPBACK_HOSTS
-
-
-def _read_session_cookie(request: Request) -> str:
-    return (
-        request.cookies.get(SESSION_COOKIE)
-        or request.cookies.get(DEV_SESSION_COOKIE)
-        or ""
-    )
-
-
-def _read_csrf_cookie(request: Request) -> str:
-    return (
-        request.cookies.get(CSRF_COOKIE)
-        or request.cookies.get(DEV_CSRF_COOKIE)
-        or ""
-    )
 
 
 def _enforce_cloud_same_origin(request: Request) -> None:
