@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 
@@ -74,11 +75,53 @@ def _reject_archives_and_binary(raw_bytes: bytes) -> None:
         )
 
 
+_BARE_NMAP_DOCTYPE_RE = re.compile(r"<!DOCTYPE[ \t\r\n]+nmaprun[ \t\r\n]*>")
+
+
+def _skip_xml_prolog_trivia(text: str, pos: int) -> int:
+    length = len(text)
+    while pos < length:
+        while pos < length and text[pos] in " \t\r\n":
+            pos += 1
+        if text.startswith("<?", pos):
+            end = text.find("?>", pos + 2)
+            if end == -1:
+                return pos
+            pos = end + 2
+        elif text.startswith("<!--", pos):
+            end = text.find("-->", pos + 4)
+            if end == -1:
+                return pos
+            pos = end + 4
+        else:
+            break
+    return pos
+
+
+def _strip_bare_nmap_doctype(raw_text: str) -> str:
+    """Strip one bare <!DOCTYPE nmaprun> from the prolog before strict parsing."""
+    pos = 1 if raw_text.startswith("\ufeff") else 0
+    pos = _skip_xml_prolog_trivia(raw_text, pos)
+    match = _BARE_NMAP_DOCTYPE_RE.match(raw_text, pos)
+    if match is None:
+        return raw_text
+
+    after_pos = _skip_xml_prolog_trivia(raw_text, match.end())
+    if not raw_text.startswith("<nmaprun", after_pos):
+        return raw_text
+    delim_pos = after_pos + len("<nmaprun")
+    if delim_pos >= len(raw_text) or raw_text[delim_pos] not in " \t\r\n>/":
+        return raw_text
+
+    return raw_text[: match.start()] + raw_text[match.end() :]
+
+
 def safe_parse_xml(raw_text: str) -> ET.Element:
     """Parse XML safely with defusedxml, blocking DTDs/entities and excessive nesting."""
+    sanitized_text = _strip_bare_nmap_doctype(raw_text)
     try:
         root = SafeET.fromstring(
-            raw_text,
+            sanitized_text,
             forbid_dtd=True,
             forbid_entities=True,
             forbid_external=True,
