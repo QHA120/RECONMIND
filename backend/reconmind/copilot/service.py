@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
+import sys
 from datetime import datetime, timezone
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 from fastapi import status
 
@@ -95,9 +98,49 @@ class DeterministicGroundedAdapter:
         return summary_intro + "\n\n" + "\n".join(bullets) + remediation_guidance
 
 
+DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+ALLOWED_OPENROUTER_HOST = "openrouter.ai"
+MAX_COPILOT_RESPONSE_BYTES = 1_000_000
+
+
+def _external_ai_analysis_enabled() -> bool:
+    return (
+        os.environ.get("RECONMIND_AI_EXTERNAL_ANALYSIS", "")
+        .strip()
+        .lower()
+        == "true"
+    )
+
+
+def _resolve_openrouter_chat_url(raw_base_url: str | None = None) -> str:
+    candidate = (
+        raw_base_url
+        if raw_base_url is not None
+        else os.environ.get("OPENROUTER_BASE_URL", DEFAULT_OPENROUTER_BASE_URL)
+    )
+    cleaned = candidate.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    host = (parsed.hostname or "").lower()
+    if (
+        parsed.scheme.lower() != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or host != ALLOWED_OPENROUTER_HOST
+        or parsed.port not in (None, 443)
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+        or parsed.path != "/api/v1"
+    ):
+        raise ValueError("OPENROUTER_BASE_URL must match https://openrouter.ai/api/v1.")
+    return f"https://{ALLOWED_OPENROUTER_HOST}/api/v1/chat/completions"
+
+
 def resolve_copilot_adapter() -> CopilotModelAdapter:
-    """Return OpenRouter LLM adapter when configured, else deterministic synthesizer."""
-    mode = os.environ.get("RECONMIND_COPILOT_PROVIDER", "auto").strip().lower()
+    """Return OpenRouter adapter only with explicit external opt-in, else offline synthesizer."""
+    if not _external_ai_analysis_enabled():
+        return DeterministicGroundedAdapter()
+    mode = os.environ.get("RECONMIND_COPILOT_PROVIDER", "local").strip().lower()
     if mode in {"openrouter", "auto"} and os.environ.get("OPENROUTER_API_KEY", "").strip():
         return _OpenRouterCopilotWrapper()
     return DeterministicGroundedAdapter()
@@ -109,20 +152,20 @@ class _OpenRouterCopilotWrapper:
         return "openrouter"
 
     def generate(self, *, redacted_bundle: str, question: str) -> str:
-        import sys
-
         import httpx
 
         api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        if not _external_ai_analysis_enabled() or not api_key:
+            return DeterministicGroundedAdapter().generate(
+                redacted_bundle=redacted_bundle, question=question
+            )
+
         model = (
             os.environ.get("RECONMIND_OPENROUTER_MODEL")
             or os.environ.get("OPENROUTER_MODEL")
             or os.environ.get("RECONMIND_AI_MODEL")
             or "openrouter/free"
         ).strip()
-        base_url = os.environ.get(
-            "OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"
-        ).rstrip("/")
 
         system_prompt = (
             "You are RECONMIND Security Assistant, an embedded cybersecurity analyst copilot. "
@@ -135,31 +178,47 @@ class _OpenRouterCopilotWrapper:
         user_prompt = f"Analyst Question: {question}\n\n{redacted_bundle}"
 
         try:
-            resp = httpx.post(
-                f"{base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": "http://127.0.0.1:8000",
-                    "X-Title": "RECONMIND Security Assistant",
-                },
-                json={
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": 0.25,
-                    "max_tokens": 1200,
-                },
-                timeout=30.0,
-            )
-            resp.raise_for_status()
-            data = resp.json()
+            chat_url = _resolve_openrouter_chat_url()
+            with httpx.Client(follow_redirects=False, timeout=30.0) as client:
+                with client.stream(
+                    "POST",
+                    chat_url,
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                        "X-Title": "RECONMIND Security Assistant",
+                    },
+                    json={
+                        "model": model,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt},
+                        ],
+                        "temperature": 0.25,
+                        "max_tokens": 1200,
+                    },
+                ) as resp:
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"unexpected status {resp.status_code}")
+                    content_length = resp.headers.get("content-length")
+                    if content_length is not None:
+                        declared = int(content_length)
+                        if declared < 0 or declared > MAX_COPILOT_RESPONSE_BYTES:
+                            raise ValueError("copilot response exceeded allowed size")
+                    chunks: list[bytes] = []
+                    total = 0
+                    for chunk in resp.iter_bytes():
+                        total += len(chunk)
+                        if total > MAX_COPILOT_RESPONSE_BYTES:
+                            raise ValueError("copilot response exceeded allowed size")
+                        chunks.append(chunk)
+            data = json.loads(b"".join(chunks).decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("copilot response must be a JSON object")
             choices = data.get("choices") or []
             content = (
                 ((choices[0].get("message") or {}).get("content") or "").strip()
-                if choices
+                if isinstance(choices, list) and choices and isinstance(choices[0], dict)
                 else ""
             )
             if not content:
@@ -168,7 +227,10 @@ class _OpenRouterCopilotWrapper:
                 )
             return content
         except Exception as exc:
-            print(f"[reconmind-copilot] OpenRouter fallback: {exc}", file=sys.stderr)
+            print(
+                f"[reconmind-copilot] OpenRouter fallback ({type(exc).__name__})",
+                file=sys.stderr,
+            )
             return DeterministicGroundedAdapter().generate(
                 redacted_bundle=redacted_bundle, question=question
             )

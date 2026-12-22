@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,6 +17,12 @@ CISA_KEV_URL = (
 )
 FIRST_EPSS_URL = "https://api.first.org/data/v1/epss"
 NVD_CVE_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+ALLOWED_FEED_HOSTS = frozenset(
+    {"www.cisa.gov", "api.first.org", "services.nvd.nist.gov"}
+)
+MAX_KEV_RESPONSE_BYTES = 16 * 1024 * 1024
+MAX_FEED_RESPONSE_BYTES = 1 * 1024 * 1024
+_CVE_ID_RE = re.compile(r"^CVE-\d{4}-\d{4,}$")
 
 
 @dataclass(frozen=True)
@@ -35,18 +43,65 @@ class CveEnrichmentRecord:
     feed_status: str = "complete"  # complete | partial | offline
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            "Redirects are not permitted for threat feeds.",
+            headers,
+            fp,
+        )
+
+
+def _validate_feed_url(url: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme.lower() != "https":
+        raise ValueError("Threat feed URL must use HTTPS.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Threat feed URL must not contain userinfo.")
+    if host not in ALLOWED_FEED_HOSTS:
+        raise ValueError("Threat feed host is not allowlisted.")
+    if parsed.port not in (None, 443):
+        raise ValueError("Threat feed URL must use port 443.")
+
+
+def _is_safe_http_url(raw_url: str) -> bool:
+    parsed = urllib.parse.urlparse(raw_url)
+    return parsed.scheme.lower() in {"http", "https"} and bool(parsed.netloc)
+
+
 def _http_get_json(
     url: str,
     *,
     headers: dict[str, str] | None = None,
     timeout: float = 4.0,
+    max_bytes: int = MAX_FEED_RESPONSE_BYTES,
 ) -> dict[str, Any]:
+    _validate_feed_url(url)
     req_headers = {"User-Agent": "RECONMIND-Enrichment/2.0", "Accept": "application/json"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, headers=req_headers, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        raw = resp.read().decode("utf-8", errors="replace")
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        _NoRedirectHandler(),
+    )
+    with opener.open(req, timeout=timeout) as resp:
+        status_code = getattr(resp, "status", 200)
+        if status_code != 200:
+            raise ValueError(f"Unexpected HTTP status {status_code} from threat feed")
+        resp_headers = getattr(resp, "headers", None)
+        content_length = resp_headers.get("Content-Length") if resp_headers else None
+        if content_length is not None:
+            declared = int(content_length)
+            if declared < 0 or declared > max_bytes:
+                raise ValueError("Threat feed response exceeded maximum allowed size.")
+        raw_bytes = resp.read(max_bytes + 1)
+    if len(raw_bytes) > max_bytes:
+        raise ValueError("Threat feed response exceeded maximum allowed size.")
+    raw = raw_bytes.decode("utf-8", errors="replace")
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object from threat feed")
@@ -64,7 +119,7 @@ class ThreatIntelFeedClient:
         nvd_api_key: str | None = None,
     ) -> None:
         if enabled is None:
-            env_flag = os.environ.get("RECONMIND_ENRICHMENT_ENABLED", "true").strip().lower()
+            env_flag = os.environ.get("RECONMIND_ENRICHMENT_ENABLED", "false").strip().lower()
             enabled = env_flag not in {"0", "false", "no", "off"}
         self.enabled = enabled
         self.timeout = timeout
@@ -85,7 +140,11 @@ class ThreatIntelFeedClient:
             return self._kev_index, False
 
         try:
-            payload = _http_get_json(CISA_KEV_URL, timeout=self.timeout)
+            payload = _http_get_json(
+                CISA_KEV_URL,
+                timeout=self.timeout,
+                max_bytes=MAX_KEV_RESPONSE_BYTES,
+            )
             vulns = payload.get("vulnerabilities")
             index: dict[str, dict[str, Any]] = {}
             if isinstance(vulns, list):
@@ -103,9 +162,16 @@ class ThreatIntelFeedClient:
     def _fetch_epss(self, cve_id: str) -> tuple[float, float, bool]:
         if not self.enabled:
             return 0.0, 0.0, False
-        query = urllib.parse.urlencode({"cve": cve_id})
+        norm_cve = cve_id.strip().upper()
+        if not _CVE_ID_RE.match(norm_cve):
+            return 0.0, 0.0, False
+        query = urllib.parse.urlencode({"cve": norm_cve})
         try:
-            payload = _http_get_json(f"{FIRST_EPSS_URL}?{query}", timeout=self.timeout)
+            payload = _http_get_json(
+                f"{FIRST_EPSS_URL}?{query}",
+                timeout=self.timeout,
+                max_bytes=MAX_FEED_RESPONSE_BYTES,
+            )
             data = payload.get("data")
             if isinstance(data, list) and data and isinstance(data[0], dict):
                 epss_val = max(0.0, min(1.0, float(data[0].get("epss") or 0.0)))
@@ -120,13 +186,17 @@ class ThreatIntelFeedClient:
     ) -> tuple[float | None, str | None, str | None, list[str], list[dict[str, Any]], bool]:
         if not self.enabled:
             return None, None, None, [], [], False
-        query = urllib.parse.urlencode({"cveId": cve_id})
+        norm_cve = cve_id.strip().upper()
+        if not _CVE_ID_RE.match(norm_cve):
+            return None, None, None, [], [], False
+        query = urllib.parse.urlencode({"cveId": norm_cve})
         headers = {"apiKey": self.nvd_api_key} if self.nvd_api_key else None
         try:
             payload = _http_get_json(
                 f"{NVD_CVE_URL}?{query}",
                 headers=headers,
                 timeout=self.timeout,
+                max_bytes=MAX_FEED_RESPONSE_BYTES,
             )
             vulns = payload.get("vulnerabilities")
             if not isinstance(vulns, list) or not vulns:
@@ -170,7 +240,9 @@ class ThreatIntelFeedClient:
             refs: list[dict[str, Any]] = []
             for ref in (cve_obj.get("references") or [])[:10]:
                 if isinstance(ref, dict) and ref.get("url"):
-                    refs.append({"url": str(ref["url"]), "source": str(ref.get("source") or "")})
+                    ref_url = str(ref["url"]).strip()
+                    if _is_safe_http_url(ref_url):
+                        refs.append({"url": ref_url, "source": str(ref.get("source") or "")})
 
             return cvss_score, cvss_vector, desc_text, cwes, refs, True
         except Exception:
@@ -179,6 +251,13 @@ class ThreatIntelFeedClient:
     def lookup_cve(self, cve_id: str) -> CveEnrichmentRecord:
         norm_cve = cve_id.strip().upper()
         now_iso = datetime.now(timezone.utc).isoformat()
+        if not _CVE_ID_RE.match(norm_cve):
+            return CveEnrichmentRecord(
+                cve_id=norm_cve[:64],
+                fetched_at=now_iso,
+                from_cache=False,
+                feed_status="offline",
+            )
 
         kev_index, kev_ok = self._load_kev_index()
         kev_entry = kev_index.get(norm_cve)
