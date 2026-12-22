@@ -257,3 +257,4 @@ In addition to the local CLI and single-user viewer, RECONMIND provides org-scop
 - **Asset Inventory & Drift Timeline:** `GET/PATCH /api/v1/assets`, `POST /api/v1/assets/bulk`, `GET /api/v1/assets/{id}/timeline`
 - **Prioritized Findings Triage:** `GET/PATCH /api/v1/findings`, `POST /api/v1/findings/bulk` with deterministic `0–100` priority scoring
 - **Threat Enrichment & ATT&CK Coverage:** `POST /api/v1/findings/{id}/enrich`, `POST /api/v1/scans/{id}/enrich`, `GET /api/v1/attack/matrix` (CISA KEV, FIRST EPSS, NVD CVSS, MITRE ATT&CK Enterprise mapping, and explainable `score_breakdown`)
+- **Grounded AI Copilot & Reporting:** `POST /api/v1/ai/chat`, `GET /api/v1/ai/threads`, `POST /api/v1/reports/generate`, `GET /api/v1/reports/{id}/download` (bidirectional redaction, finding citations, and Executive/Technical reports)

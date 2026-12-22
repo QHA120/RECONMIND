@@ -42,3 +42,15 @@
 2. **Explainable Priority Breakdown & MITRE ATT&CK Enterprise Mapping**
    - `compute_priority_breakdown()` computes `0..100` scores from org-configurable weights (`kev`, `epss`, `cvss`, `criticality`, `exposure`) and persists the exact sub-score breakdown in `findings.score_breakdown`.
    - Updating `score_weights` via `PATCH /api/v1/orgs/{id}/settings` or changing asset criticality/exposure via `PATCH /api/v1/assets/{id}` recalculates affected findings immediately.
+
+
+## Phase 3 — AI Redaction Pipeline, Grounded Copilot & Reporting
+
+1. **Bidirectional Redaction & Prompt-Injection Defense (`backend/reconmind/copilot/`)**
+   - `ai_mode = "off"` blocks all `/api/v1/ai/*` endpoints (`HTTP 403 ai_disabled`).
+   - `ai_mode = "redacted"` replaces organization names, IPs, and hostnames with `ORG-001` and `HOST-001` aliases before external model dispatch and restores host labels only for the authorized caller.
+   - Untrusted scanner fields are stripped of injection directives and wrapped inside `<UNTRUSTED_SCAN_EVIDENCE>`.
+
+2. **Grounded Citations & Monthly Plan Quotas**
+   - Every copilot turn validates citations against active org/project findings (`[F-001]`, ...) and enforces `usage_counters.ai_calls_used` against plan quotas (`10/mo` Free, `300/mo` Pro, unlimited Team).
+   - `POST /api/v1/reports/generate` and `GET /api/v1/reports/{id}/download` render Executive Briefings and Technical Dossiers in Markdown, printable HTML, or JSON with forced RLS.
