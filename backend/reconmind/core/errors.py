@@ -7,40 +7,25 @@ from fastapi.responses import JSONResponse
 class APIv1Error(Exception):
     """Structured /api/v1 error serialized as {"error": {"code", "message"}}."""
 
-    def __init__(
-        self,
-        status_code: int,
-        code: str,
-        message: str,
-        *,
-        upgrade_url: str | None = None,
-    ) -> None:
+    def __init__(self, status_code: int, code: str, message: str) -> None:
         self.status_code = status_code
         self.code = code
         self.message = message
-        self.upgrade_url = upgrade_url
         super().__init__(message)
 
     def to_response(self) -> JSONResponse:
-        error_body: dict[str, str] = {
-            "code": self.code,
-            "message": self.message,
-        }
-        if self.upgrade_url:
-            error_body["upgrade_url"] = self.upgrade_url
         return JSONResponse(
             status_code=self.status_code,
-            content={"error": error_body},
+            content={"error": {"code": self.code, "message": self.message}},
         )
 
 
 def plan_limit_error(limit_name: str, detail: str) -> APIv1Error:
-    """Return HTTP 402 Payment Required with limit details and upgrade path."""
+    """Return HTTP 403 Forbidden when a workspace policy limit is reached."""
     return APIv1Error(
-        status.HTTP_402_PAYMENT_REQUIRED,
-        "plan_limit",
-        f"Plan limit reached ({limit_name}): {detail} Upgrade at /settings/billing.",
-        upgrade_url="/settings/billing",
+        status.HTTP_403_FORBIDDEN,
+        "workspace_limit",
+        f"Workspace limit reached ({limit_name}): {detail}",
     )
 
 

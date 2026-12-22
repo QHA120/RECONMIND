@@ -30,7 +30,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-The container listens on port `8765` (`/api/health`) and persists SQLite data in `./data:/app/data`.
+The container binds to loopback `127.0.0.1:8765` (`/api/health`) and persists SQLite data in `./data:/app/data` (see [DEPLOYMENT.md](DEPLOYMENT.md) for Linux `./data` permissions).
 
 ## What's Included
 
@@ -49,13 +49,12 @@ The container listens on port `8765` (`/api/health`) and persists SQLite data in
 python -m reconmind import-nmap --input tests/fixtures/sanitized_nmap.xml --output data/processed/sanitized_nmap.json
 ```
 
-## External AI Configuration (Opt-In)
+## External Integrations (Opt-In)
 
-External AI calls are **disabled by default** (`RECONMIND_AI_EXTERNAL_ANALYSIS=false`). To enable OpenRouter or Gemini locally:
+All browser assets are served locally with strict CSP (no CDN scripts or external fonts), and **all outbound server calls are disabled by default**:
 
-1. Set `RECONMIND_AI_EXTERNAL_ANALYSIS=true` and your key (`OPENROUTER_API_KEY` or `GEMINI_API_KEY`) in `.env`.
-2. For Gemini, install the extra: `pip install -e ".[gemini]"`.
-3. Optionally list private names/domains separated by `;` in `RECONMIND_AI_REDACT_TERMS` to redact before external prompts leave your machine.
+- **External AI Analysis (`RECONMIND_AI_EXTERNAL_ANALYSIS=false`):** Set `RECONMIND_AI_EXTERNAL_ANALYSIS=true` and your key (`OPENROUTER_API_KEY` or `GEMINI_API_KEY`) in `.env`. For the copilot chat endpoint, also set `RECONMIND_COPILOT_PROVIDER=openrouter` (defaults to `local`). For Gemini, install `pip install -e ".[gemini]"`. Optionally list private names/domains separated by `;` in `RECONMIND_AI_REDACT_TERMS` for redaction before external dispatch.
+- **Threat-Intel CVE Feeds (`RECONMIND_ENRICHMENT_ENABLED=false`):** Set `RECONMIND_ENRICHMENT_ENABLED=true` in `.env` (and optionally `NVD_API_KEY`) to enable HTTPS-only lookups against CISA KEV, FIRST EPSS, and NVD.
 
 Never commit `.env`, API keys, certificates, or real scan artifacts.
 
