@@ -670,7 +670,6 @@ def test_login_allows_loopback_http_and_blocks_remote_http():
 
 def test_dev_cookies_ignored_outside_loopback_http():
     import pytest
-    from starlette.requests import Request
     from reconmind.core.auth import (
         is_loopback_http,
         read_csrf_cookie,
@@ -678,6 +677,7 @@ def test_dev_cookies_ignored_outside_loopback_http():
         require_authenticated_caller,
     )
     from reconmind.core.errors import APIv1Error
+    from starlette.requests import Request
 
     def _make_req(scheme: str, host: str, cookie_header: str = "", app=None) -> Request:
         headers = [(b"host", host.encode("latin-1"))]

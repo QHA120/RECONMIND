@@ -110,6 +110,7 @@ class _OpenRouterCopilotWrapper:
 
     def generate(self, *, redacted_bundle: str, question: str) -> str:
         import sys
+
         import httpx
 
         api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
