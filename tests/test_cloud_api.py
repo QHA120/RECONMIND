@@ -644,3 +644,25 @@ def test_malformed_session_cookie_is_rejected():
         )
 
     assert response.status_code == 401
+
+
+def test_login_allows_loopback_http_and_blocks_remote_http():
+    app, _ = make_test_app()
+
+    with TestClient(app, base_url="http://127.0.0.1:8000") as local_client:
+        ok = local_client.post(
+            "/api/auth/login",
+            json=LOGIN_BODY,
+            headers={"Origin": "http://127.0.0.1:8000"},
+        )
+        assert ok.status_code == 200
+        assert local_client.cookies.get("reconmind_session") is not None
+        assert local_client.cookies.get("reconmind_csrf") is not None
+
+    with TestClient(app, base_url="http://example.com") as remote_http_client:
+        blocked = remote_http_client.post(
+            "/api/auth/login",
+            json=LOGIN_BODY,
+            headers={"Origin": "http://example.com"},
+        )
+        assert blocked.status_code == 403

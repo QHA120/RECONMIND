@@ -32,6 +32,9 @@ from reconmind.supabase_auth_client import (
 
 SESSION_COOKIE = "__Host-reconmind_session"
 CSRF_COOKIE = "__Host-reconmind_csrf"
+DEV_SESSION_COOKIE = "reconmind_session"
+DEV_CSRF_COOKIE = "reconmind_csrf"
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 ACCESS_TOKEN_REFRESH_MARGIN_SECONDS = 60
@@ -55,8 +58,32 @@ def _runtime(request: Request):
     return runtime
 
 
+def _is_loopback_http(request: Request) -> bool:
+    if request.url.scheme != "http":
+        return False
+    host_header = request.headers.get("host", "")
+    hostname = (urlsplit(f"http://{host_header}").hostname or "").lower()
+    return hostname in _LOOPBACK_HOSTS
+
+
+def _read_session_cookie(request: Request) -> str:
+    return (
+        request.cookies.get(SESSION_COOKIE)
+        or request.cookies.get(DEV_SESSION_COOKIE)
+        or ""
+    )
+
+
+def _read_csrf_cookie(request: Request) -> str:
+    return (
+        request.cookies.get(CSRF_COOKIE)
+        or request.cookies.get(DEV_CSRF_COOKIE)
+        or ""
+    )
+
+
 def _enforce_cloud_same_origin(request: Request) -> None:
-    """Require HTTPS same-origin browser requests for authentication writes."""
+    """Require same-origin browser requests for authentication writes."""
     fetch_site = request.headers.get("sec-fetch-site")
     if fetch_site and fetch_site.lower() not in {"same-origin", "none"}:
         raise HTTPException(
@@ -73,10 +100,12 @@ def _enforce_cloud_same_origin(request: Request) -> None:
             detail="A same-origin request is required.",
         )
 
+    allowed_schemes = {"https", "http"} if _is_loopback_http(request) else {"https"}
+
     try:
         parsed = urlsplit(origin)
         valid_origin = (
-            parsed.scheme == "https"
+            parsed.scheme in allowed_schemes
             and parsed.netloc.lower() == request_host.lower()
             and parsed.username is None
             and parsed.password is None
@@ -227,7 +256,29 @@ def _set_session_cookies(
     *,
     session_id: str,
     csrf_token: str,
+    loopback_http: bool = False,
 ) -> None:
+    if loopback_http:
+        response.set_cookie(
+            key=DEV_SESSION_COOKIE,
+            value=session_id,
+            max_age=SESSION_MAX_AGE_SECONDS,
+            path="/",
+            secure=False,
+            httponly=True,
+            samesite="lax",
+        )
+        response.set_cookie(
+            key=DEV_CSRF_COOKIE,
+            value=csrf_token,
+            max_age=SESSION_MAX_AGE_SECONDS,
+            path="/",
+            secure=False,
+            httponly=False,
+            samesite="lax",
+        )
+        return
+
     response.set_cookie(
         key=SESSION_COOKIE,
         value=session_id,
@@ -249,20 +300,24 @@ def _set_session_cookies(
 
 
 def _clear_session_cookies(response: Response) -> None:
-    response.delete_cookie(
-        key=SESSION_COOKIE,
-        path="/",
-        secure=True,
-        httponly=True,
-        samesite="strict",
-    )
-    response.delete_cookie(
-        key=CSRF_COOKIE,
-        path="/",
-        secure=True,
-        httponly=False,
-        samesite="strict",
-    )
+    for s_key, c_key, is_secure, same_site in (
+        (SESSION_COOKIE, CSRF_COOKIE, True, "strict"),
+        (DEV_SESSION_COOKIE, DEV_CSRF_COOKIE, False, "lax"),
+    ):
+        response.delete_cookie(
+            key=s_key,
+            path="/",
+            secure=is_secure,
+            httponly=True,
+            samesite=same_site,
+        )
+        response.delete_cookie(
+            key=c_key,
+            path="/",
+            secure=is_secure,
+            httponly=False,
+            samesite=same_site,
+        )
 
 
 def _public_user(user_id: str, user: dict) -> dict:
@@ -351,6 +406,7 @@ def _create_browser_session(
         response,
         session_id=secrets.session_id,
         csrf_token=secrets.csrf_token,
+        loopback_http=_is_loopback_http(request),
     )
     return response
 
@@ -365,7 +421,7 @@ def _revoke_quietly(runtime, session_id: str) -> None:
 def get_cloud_session_context(request: Request) -> CloudSessionContext:
     """Load, refresh and verify the browser's server-side session."""
     runtime = _runtime(request)
-    session_id = request.cookies.get(SESSION_COOKIE)
+    session_id = _read_session_cookie(request)
 
     if not session_id:
         raise HTTPException(
@@ -475,7 +531,7 @@ def require_cloud_csrf(
     request: Request,
     context: CloudSessionContext,
 ) -> None:
-    cookie_token = request.cookies.get(CSRF_COOKIE, "")
+    cookie_token = _read_csrf_cookie(request)
     header_token = request.headers.get("x-csrf-token", "")
 
     if (
@@ -540,7 +596,7 @@ def create_cloud_auth_router() -> APIRouter:
 
     @router.get("/api/auth/session")
     def api_auth_session(request: Request) -> dict:
-        if not request.cookies.get(SESSION_COOKIE):
+        if not _read_session_cookie(request):
             return {"authenticated": False, "user": None}
 
         try:
@@ -554,12 +610,12 @@ def create_cloud_auth_router() -> APIRouter:
                 return response
             raise
 
-        csrf_cookie = request.cookies.get(CSRF_COOKIE, "")
+        csrf_cookie = _read_csrf_cookie(request)
         if not verify_csrf_token(
             csrf_cookie,
             context.snapshot.csrf_token_hash,
         ):
-            session_id = request.cookies.get(SESSION_COOKIE, "")
+            session_id = _read_session_cookie(request)
             _revoke_quietly(_runtime(request), session_id)
             response = JSONResponse(
                 content={"authenticated": False, "user": None},
@@ -576,7 +632,7 @@ def create_cloud_auth_router() -> APIRouter:
     def api_auth_logout(request: Request) -> Response:
         _enforce_cloud_same_origin(request)
         runtime = _runtime(request)
-        session_id = request.cookies.get(SESSION_COOKIE, "")
+        session_id = _read_session_cookie(request)
 
         if session_id:
             try:

@@ -72,13 +72,14 @@ def require_authenticated_caller(request: Request) -> AuthenticatedCaller:
             access_token=bearer_token,
         )
 
-    session_cookie = request.cookies.get("__Host-reconmind_session", "")
+    session_cookie = (
+        request.cookies.get("__Host-reconmind_session")
+        or request.cookies.get("reconmind_session")
+        or ""
+    )
     if session_cookie:
         try:
-            snapshot = runtime.sessions.load_active_session(
-                session_cookie,
-                now=datetime.now(timezone.utc),
-            )
+            snapshot = runtime.sessions.get_active_session(session_cookie)
         except SessionRepositoryError as exc:
             raise APIv1Error(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
