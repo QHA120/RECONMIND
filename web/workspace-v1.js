@@ -1343,12 +1343,16 @@
     const statusLeft = el("div", "v1-copilot-status-left");
     statusLeft.appendChild(el("span", "v1-copilot-dot"));
     const lastAssistant = [...state.copilotMessages].reverse().find((m) => m.role === "assistant");
-    const engineLabel = (lastAssistant && lastAssistant.model_provider) || "openrouter/gpt-4o-mini";
+    const engineLabel = lastAssistant && lastAssistant.model_provider ? String(lastAssistant.model_provider) : "";
     statusLeft.appendChild(
       el(
         "span",
         "",
-        state.copilotBusy ? "ANALYZING WORKSPACE..." : `READY • ${engineLabel}`
+        state.copilotBusy
+          ? "ANALYZING WORKSPACE..."
+          : engineLabel
+            ? `READY • ${engineLabel}`
+            : "READY"
       )
     );
     statusBar.appendChild(statusLeft);
