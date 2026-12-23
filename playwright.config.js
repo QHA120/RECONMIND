@@ -8,6 +8,8 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) {
 const baseURL = `http://127.0.0.1:${port}`;
 const python = process.env.RECONMIND_TEST_PYTHON || "./.venv/bin/python";
 const quote = (value) => `"${String(value).replaceAll('"', '\\"')}"`;
+const channel =
+  process.env.RECONMIND_BROWSER_CHANNEL ?? (process.env.CI ? "" : "chrome");
 
 export default defineConfig({
   testDir: "./tests/browser",
@@ -23,7 +25,7 @@ export default defineConfig({
   use: {
     baseURL,
     browserName: "chromium",
-    channel: "chrome",
+    ...(channel ? { channel } : {}),
     headless: true,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
