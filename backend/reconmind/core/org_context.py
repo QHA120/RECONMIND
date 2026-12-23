@@ -20,21 +20,18 @@ PLAN_LIMITS: dict[str, dict[str, int | bool]] = {
         "ai_calls_per_month": 10,
         "max_members": 1,
         "branding": False,
-        "shared_posture_pages": False,
     },
     "pro": {
         "scans_per_month": 1_000_000,
         "ai_calls_per_month": 300,
         "max_members": 1,
         "branding": True,
-        "shared_posture_pages": False,
     },
     "team": {
         "scans_per_month": 1_000_000,
         "ai_calls_per_month": 1_000_000,
         "max_members": 100,
         "branding": True,
-        "shared_posture_pages": True,
     },
 }
 
