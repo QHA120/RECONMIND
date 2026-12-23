@@ -979,7 +979,7 @@
       el("span", "v1-dropdown-value", activeOrg ? activeOrg.name : "Select Workspace")
     );
     if (activeOrg && activeOrg.plan) {
-      orgTrigger.appendChild(el("span", "v1-plan-pill", activeOrg.plan));
+      orgTrigger.appendChild(el("span", "v1-plan-pill", String(activeOrg.plan).toLowerCase() === "team" ? "OSS" : activeOrg.plan));
     }
     orgTrigger.appendChild(el("span", "v1-dropdown-chevron", "▾"));
     orgTrigger.addEventListener("click", (e) => {
@@ -1013,7 +1013,7 @@
         item.appendChild(main);
 
         const right = el("div", "v1-dropdown-item-right");
-        if (org.plan) right.appendChild(el("span", "v1-plan-pill", org.plan));
+        if (org.plan) right.appendChild(el("span", "v1-plan-pill", String(org.plan).toLowerCase() === "team" ? "OSS" : org.plan));
         if (isSelected) right.appendChild(el("span", "v1-dropdown-check", "✓"));
         item.appendChild(right);
 
@@ -1150,7 +1150,7 @@
       el("h2", "v1-page-heading", activeProj ? `${activeProj.name} Security Posture` : "Security Posture")
     );
     introText.appendChild(
-      el("p", "v1-page-lead", "Click any metric card to jump straight to filtered findings, devices, or plan settings.")
+      el("p", "v1-page-lead", "Click any metric card to jump straight to filtered findings, devices, or workspace settings.")
     );
     intro.appendChild(introText);
     container.appendChild(intro);
@@ -1167,7 +1167,8 @@
       0
     );
     const curPlan = "OSS";
-    const uStats = {};
+    const scanCount = Array.isArray(state.scans) ? state.scans.length : 0;
+    const threadCount = Array.isArray(state.copilotThreads) ? state.copilotThreads.length : 0;
 
     const kpiGrid = el("div", "v1-kpi-grid");
     const kpis = [
@@ -1204,9 +1205,9 @@
       },
       {
         mod: "plan",
-        label: "Workspace Plan",
+        label: "Workspace Edition",
         val: curPlan,
-        sub: `${uStats.scans_used || 0} scans • ${uStats.ai_calls_used || 0} AI queries`,
+        sub: `${scanCount} ${scanCount === 1 ? "scan" : "scans"} • ${threadCount} ${threadCount === 1 ? "AI thread" : "AI threads"}`,
         onClick: () => navigateToView("settings"),
       },
     ];
