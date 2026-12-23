@@ -39,25 +39,32 @@ def parse_scan_bytes(raw_bytes: bytes) -> ParsedScanArtifact:
     detected = detect_and_parse_raw(raw_bytes)
 
     if detected.source_tool == "nmap":
-        assert detected.xml_root is not None
+        if detected.xml_root is None:
+            raise ValueError("Parsed Nmap XML payload is missing.")
         return import_nmap_xml_root(detected.xml_root)
     if detected.source_tool == "nessus":
-        assert detected.xml_root is not None
+        if detected.xml_root is None:
+            raise ValueError("Parsed Nessus XML payload is missing.")
         return import_nessus_root(detected.xml_root)
     if detected.source_tool == "openvas":
-        assert detected.xml_root is not None
+        if detected.xml_root is None:
+            raise ValueError("Parsed OpenVAS XML payload is missing.")
         return import_openvas_root(detected.xml_root)
     if detected.source_tool == "burp":
-        assert detected.xml_root is not None
+        if detected.xml_root is None:
+            raise ValueError("Parsed Burp XML payload is missing.")
         return import_burp_root(detected.xml_root)
     if detected.source_tool == "nuclei":
-        assert detected.jsonl_items is not None
+        if detected.jsonl_items is None:
+            raise ValueError("Parsed Nuclei JSONL payload is missing.")
         return import_nuclei_items(detected.jsonl_items)
     if detected.source_tool == "trivy":
-        assert isinstance(detected.json_data, dict)
+        if not isinstance(detected.json_data, dict):
+            raise ValueError("Parsed Trivy JSON payload must be an object.")
         return import_trivy_json(detected.json_data)
     if detected.source_tool in {"nmap_json", "reconmind_json"}:
-        assert isinstance(detected.json_data, dict)
+        if not isinstance(detected.json_data, dict):
+            raise ValueError("Parsed JSON scan payload must be an object.")
         return import_json_artifact(detected.json_data, source_tool=detected.source_tool)
 
     raise ValueError(f"Unhandled source_tool: {detected.source_tool}")

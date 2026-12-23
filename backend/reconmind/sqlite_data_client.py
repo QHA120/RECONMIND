@@ -763,7 +763,8 @@ class SQLiteDataClient:
                     return [_decode_row(table, row) for row in rows]
 
                 if method == "POST":
-                    assert body is not None
+                    if body is None:
+                        raise ValueError("POST requests require a non-empty JSON object.")
                     record = self._prepare_insert(table, body)
                     cols = list(record.keys())
                     placeholders = ", ".join("?" for _ in cols)
@@ -786,7 +787,8 @@ class SQLiteDataClient:
                 rid_placeholders = ", ".join("?" for _ in rowids)
 
                 if method == "PATCH":
-                    assert body is not None
+                    if body is None:
+                        raise ValueError("PATCH requests require a non-empty JSON object.")
                     allowed = _TABLE_COLUMNS[table]
                     updates: dict[str, Any] = {}
                     for key, value in body.items():

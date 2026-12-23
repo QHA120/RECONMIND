@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -37,6 +38,17 @@ def _severity_counts(findings: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
+_DEFAULT_ACCENT_COLOR = "#0284c7"
+_HEX_COLOR_RE = re.compile(r"\A#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\Z")
+
+
+def _sanitize_accent_color(raw_color: object) -> str:
+    candidate = str(raw_color or "").strip()
+    if _HEX_COLOR_RE.match(candidate):
+        return candidate
+    return _DEFAULT_ACCENT_COLOR
+
+
 def _markdown_to_printable_html(
     *,
     title: str,
@@ -44,6 +56,7 @@ def _markdown_to_printable_html(
     markdown_body: str,
     accent_color: str = "#0284c7",
 ) -> str:
+    safe_accent = _sanitize_accent_color(accent_color)
     escaped_title = html.escape(title)
     escaped_org = html.escape(org_name)
     escaped_body = html.escape(markdown_body)
@@ -62,7 +75,7 @@ def _markdown_to_printable_html(
     line-height: 1.55;
   }}
   header {{
-    border-bottom: 3px solid {html.escape(accent_color)};
+    border-bottom: 3px solid {safe_accent};
     padding-bottom: 0.75rem;
     margin-bottom: 1.5rem;
   }}
@@ -70,7 +83,7 @@ def _markdown_to_printable_html(
     font-size: 0.78rem;
     letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: {html.escape(accent_color)};
+    color: {safe_accent};
     font-weight: 700;
   }}
   pre.report-md {{
@@ -115,7 +128,7 @@ def generate_security_report(
         org.get("branding") if (use_branding and isinstance(org.get("branding"), dict)) else {}
     )
     company_header = str(branding.get("company_name") or org_name)
-    accent_color = str(branding.get("accent_color") or "#0284c7")
+    accent_color = _sanitize_accent_color(branding.get("accent_color"))
 
     grade, risk_index = _compute_posture_grade(findings)
     sev_counts = _severity_counts(findings)
