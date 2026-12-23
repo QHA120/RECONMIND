@@ -1863,10 +1863,10 @@
   function renderSettingsSection(container) {
     const intro = el("div", "v1-page-intro");
     const introText = el("div");
-    introText.appendChild(el("div", "v1-page-kicker", "BILLING & GOVERNANCE"));
+    introText.appendChild(el("div", "v1-page-kicker", "WORKSPACE & GOVERNANCE"));
     introText.appendChild(el("h2", "v1-page-heading", "Workspace Settings"));
     introText.appendChild(
-      el("p", "v1-page-lead", "Manage organization tier quotas, publish read-only status links, and run retention cleanup.")
+      el("p", "v1-page-lead", "Manage local workspace settings, posture snapshots, and retention cleanup.")
     );
     intro.appendChild(introText);
     container.appendChild(intro);
@@ -3919,7 +3919,7 @@
 
       rail.replaceChildren(topGroup, botGroup);
 
-      // 2. Build Auto-Fading Secondary Context Drawer (Supabase-style)
+      // 2. Build Auto-Fading Secondary Context Drawer
       const head = document.createElement("div");
       head.className = "v1-drawer-head";
       head.textContent = currentMeta.label;
