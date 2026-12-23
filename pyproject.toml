@@ -39,10 +39,10 @@ gemini = [
     "google-genai>=3.0.0",
 ]
 [project.urls]
-Repository = "[https://github.com/QHA120/RECONMIND](https://github.com/QHA120/RECONMIND)"
-Issues = "[https://github.com/QHA120/RECONMIND/issues](https://github.com/QHA120/RECONMIND/issues)"
-Security = "[https://github.com/QHA120/RECONMIND/security/advisories](https://github.com/QHA120/RECONMIND/security/advisories)"
-Changelog = "[https://github.com/QHA120/RECONMIND/blob/main/CHANGELOG.md](https://github.com/QHA120/RECONMIND/blob/main/CHANGELOG.md)"
+Repository = "https://github.com/QHA120/RECONMIND"
+Issues = "https://github.com/QHA120/RECONMIND/issues"
+Security = "https://github.com/QHA120/RECONMIND/security/advisories"
+Changelog = "https://github.com/QHA120/RECONMIND/blob/main/CHANGELOG.md"
 
 [tool.setuptools.package-dir]
 "" = "backend"
