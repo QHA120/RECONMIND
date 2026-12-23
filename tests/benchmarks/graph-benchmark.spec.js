@@ -61,6 +61,29 @@ async function uploadArtifact(page, filename, artifact) {
   return buffer.byteLength;
 }
 
+async function readJsHeapBytes(page, cdp) {
+  if (cdp) {
+    try {
+      const { metrics } = await cdp.send("Performance.getMetrics");
+      const used = metrics.find((metric) => metric.name === "JSHeapUsedSize");
+      if (Number.isFinite(used?.value)) {
+        return { bytes: used.value, source: "cdp" };
+      }
+    } catch {
+      // Fall back to performance.memory when CDP metrics are unavailable.
+    }
+  }
+  const fallbackBytes = await page.evaluate(() =>
+    Number.isFinite(performance.memory?.usedJSHeapSize)
+      ? performance.memory.usedJSHeapSize
+      : null,
+  );
+  return {
+    bytes: fallbackBytes,
+    source: fallbackBytes === null ? "unavailable" : "performance.memory",
+  };
+}
+
 test("benchmarks RECONMIND graph import and interaction at four artifact sizes", async ({ page }, testInfo) => {
   test.setTimeout(240_000);
   const pageErrors = [];
@@ -91,13 +114,25 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
       body: JSON.stringify({ detail: "Not Found" }),
     }),
   );
-  await page.goto("/");
-  await expect(page.locator("#auth-screen")).toHaveCount(0);
+  let cdp = null;
+  try {
+    cdp = await page.context().newCDPSession(page);
+    await cdp.send("Performance.enable");
+  } catch {
+    cdp = null;
+  }
 
   const results = [];
 
-  for (const hostCount of BENCHMARK_SIZES) {
-    await page.locator('[data-view="overview"]').click();
+  try {
+    for (const [sizeIndex, hostCount] of BENCHMARK_SIZES.entries()) {
+      if (sizeIndex > 0) {
+        await page.goto("about:blank");
+      }
+      await page.goto("/");
+      await expect(page.locator("#auth-screen")).toHaveCount(0);
+      await expect(page.locator("#scan-file")).toBeAttached();
+      await page.locator('[data-view="overview"]').click();
 
     const filename = `graph-benchmark-${hostCount}.json`;
     const artifact = makeGraphArtifact(hostCount);
@@ -124,12 +159,10 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
         totalLongTaskMs: Number(
           longTasks.reduce((sum, task) => sum + task.duration, 0).toFixed(1),
         ),
-        jsHeapUsedBytes: Number.isFinite(performance.memory?.usedJSHeapSize)
-          ? performance.memory.usedJSHeapSize
-          : null,
         domElementCount: document.querySelectorAll("*").length,
       };
     }, importStartedAt);
+    const importHeap = await readJsHeapBytes(page, cdp);
 
     const graphSwitchStart = await page.evaluate(() => performance.now());
     await page.locator('[data-view="graph"]').click();
@@ -272,11 +305,9 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
     }
 
     const postMetrics = await page.evaluate(() => ({
-      jsHeapUsedBytes: Number.isFinite(performance.memory?.usedJSHeapSize)
-        ? performance.memory.usedJSHeapSize
-        : null,
       domElementCount: document.querySelectorAll("*").length,
     }));
+    const postHeap = await readJsHeapBytes(page, cdp);
 
     const result = {
       hosts: hostCount,
@@ -296,17 +327,21 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
       hostsNextBatchMs,
       servicesViewRenderMs,
       servicesNextBatchMs,
-      browserHeapUsedMiB: importMetrics.jsHeapUsedBytes === null
+      browserHeapUsedMiB: importHeap.bytes === null
         ? null
-        : Number((importMetrics.jsHeapUsedBytes / (1024 * 1024)).toFixed(1)),
-      postInteractionHeapMiB: postMetrics.jsHeapUsedBytes === null
+        : Number((importHeap.bytes / (1024 * 1024)).toFixed(1)),
+      postInteractionHeapMiB: postHeap.bytes === null
         ? null
-        : Number((postMetrics.jsHeapUsedBytes / (1024 * 1024)).toFixed(1)),
+        : Number((postHeap.bytes / (1024 * 1024)).toFixed(1)),
+      heapSource: postHeap.source,
       documentElementCount: importMetrics.domElementCount,
       postInteractionDomCount: postMetrics.domElementCount,
     };
     results.push(result);
     console.log(`GRAPH_BENCHMARK ${JSON.stringify(result)}`);
+    }
+  } finally {
+    await cdp?.detach().catch(() => {});
   }
 
   expect(pageErrors).toEqual([]);
