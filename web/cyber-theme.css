@@ -1800,15 +1800,6 @@ body.v1-cloud-active::after {
   );
 }
 
-/* tsParticles Network Background Layer */
-#v1-tsparticles {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.55;
-}
-
 body.v1-cloud-active .app-shell,
 body.v1-cloud-active .main-content,
 body.v1-cloud-active .sidebar {
@@ -1877,19 +1868,6 @@ body.v1-cloud-active .sidebar-nav .nav-item.is-active {
   border-color: rgba(0, 240, 255, 0.42);
   color: #ffffff;
   box-shadow: 0 0 18px rgba(0, 240, 255, 0.12);
-}
-
-.v1-lucide {
-  width: 15px;
-  height: 15px;
-  stroke-width: 2;
-  flex-shrink: 0;
-  vertical-align: -2px;
-}
-
-.v1-lucide-lg {
-  width: 20px;
-  height: 20px;
 }
 
 body.v1-cloud-active .main-content {
@@ -2996,7 +2974,6 @@ body.v1-cloud-active .main-content {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #v1-tsparticles,
   body.v1-cloud-active::after {
     display: none !important;
   }

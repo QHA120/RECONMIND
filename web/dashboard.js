@@ -227,9 +227,6 @@ const els = {
 };
 
 const state = {
-  cloudMode: false,
-  isAuthenticated: false,
-  csrfToken: null,
   loadedArtifact: null,
   rawPayload: null,
   loadedScanId: null,
@@ -252,91 +249,21 @@ const state = {
 };
 
 
-function readCookie(name) {
-  const prefix = `${name}=`;
-
-  for (const item of document.cookie.split(";")) {
-    const cookie = item.trim();
-
-    if (cookie.startsWith(prefix)) {
-      try {
-        return decodeURIComponent(cookie.slice(prefix.length));
-      } catch {
-        return "";
-      }
-    }
-  }
-
-  return "";
-}
-
 function applyModeBranding() {
-  if (!state.cloudMode) {
-    els.brandVersion.textContent = "2.0 LOCAL";
-    els.boundaryTitle.textContent = "Local-Only Boundary";
-    els.historyTitle.textContent = "Stored local scans";
-    updateCloudAccountUi(null);
-    return;
-  }
-
-  els.brandVersion.textContent = "2.0 CLOUD";
-  els.boundaryTitle.textContent = "Cloud Security Boundary";
-  els.boundaryDescription.textContent =
-    "Browser preview remains in memory. Saved records are stored in your authenticated cloud workspace.";
-  els.introCopy.textContent =
-    "Analyze imported Nmap scan JSON and RECONMIND summary artifacts in your private cloud workspace.";
-  els.storageHint.textContent =
-    "Browser preview remains local until you choose Save to Cloud History. Saved artifacts are sent to your authenticated workspace.";
-  els.historyTitle.textContent = "Your cloud scans";
+  els.brandVersion.textContent = "2.0 LOCAL";
+  els.boundaryTitle.textContent = "Local-Only Boundary";
+  els.historyTitle.textContent = "Stored local scans";
+  els.cloudUserEmail.textContent = "OP // LOCAL-SQLITE";
+  els.cloudAccount.hidden = false;
 }
 
 async function apiFetch(url, options = {}) {
-  const method = String(options.method || "GET").toUpperCase();
   const headers = new Headers(options.headers || {});
-  const authEndpoint =
-    url === "/api/auth/login" || url === "/api/auth/signup";
-
-  if (
-    state.cloudMode &&
-    state.isAuthenticated &&
-    ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
-    !authEndpoint
-  ) {
-    const csrf = (readCookie("__Host-reconmind_csrf") || readCookie("reconmind_csrf"));
-
-    if (!csrf) {
-      throw new Error(
-        "The secure CSRF cookie is missing. Please sign in again."
-      );
-    }
-
-    headers.set("X-CSRF-Token", csrf);
-    state.csrfToken = csrf;
-  }
-
-  const response = await fetch(url, {
+  return fetch(url, {
     ...options,
     headers,
     credentials: "same-origin",
   });
-
-
-  return response;
-}
-
-function updateCloudAccountUi(user) {
-  if (!state.cloudMode) {
-    els.cloudUserEmail.textContent = "OP // LOCAL-SQLITE";
-    els.cloudAccount.hidden = false;
-    return;
-  }
-
-  els.cloudUserEmail.textContent =
-    typeof user?.email === "string" && user.email.trim()
-      ? user.email.trim()
-      : "Cloud account";
-
-  els.cloudAccount.hidden = !state.isAuthenticated;
 }
 
 /* ---------- Utility Helpers ---------- */
@@ -3315,30 +3242,20 @@ function updateSaveButtonState() {
     return;
   }
   els.saveHistoryBtn.disabled = false;
-  els.saveHistoryBtn.textContent = state.cloudMode ? "Save to Cloud History" : "Save to Local History";
+  els.saveHistoryBtn.textContent = "Save to Local History";
 }
 
 function updateApiConnectionUi(available) {
   state.apiAvailable = available;
 
   if (available) {
-    els.localApiBadgeText.textContent = state.cloudMode
-      ? "CLOUD WORKSPACE · CONNECTED"
-      : "LOCAL VIEWER · API CONNECTED";
-
-    els.apiStatusBadge.textContent = state.cloudMode
-      ? "Cloud Connected"
-      : "API Connected";
+    els.localApiBadgeText.textContent = "LOCAL VIEWER · API CONNECTED";
+    els.apiStatusBadge.textContent = "API Connected";
 
     els.apiStatusBadge.className = "status-badge status-pass";
   } else {
-    els.localApiBadgeText.textContent = state.cloudMode
-      ? "CLOUD WORKSPACE · DISCONNECTED"
-      : "LOCAL VIEWER · BROWSER-ONLY";
-
-    els.apiStatusBadge.textContent = state.cloudMode
-      ? "Cloud Disconnected"
-      : "API Disconnected";
+    els.localApiBadgeText.textContent = "LOCAL VIEWER · BROWSER-ONLY";
+    els.apiStatusBadge.textContent = "API Disconnected";
 
     els.apiStatusBadge.className = "status-badge status-warning";
   }
@@ -3363,23 +3280,17 @@ function renderHistoryList() {
 
   if (!state.apiAvailable) {
     els.historyList.hidden = true;
-    els.historyStatus.textContent = state.cloudMode
-      ? "Cloud API disconnected. Check the server connection and sign in again if your session expired."
-      : "Local API disconnected — browser-only preview remains active. Start the server with python -m reconmind serve to enable persistent SQLite history.";
+    els.historyStatus.textContent = "Local API disconnected — browser-only preview remains active. Start the server with python -m reconmind serve to enable persistent SQLite history.";
     return;
   }
 
   if (!scans.length) {
     els.historyList.hidden = true;
-    els.historyStatus.textContent = state.cloudMode
-      ? "Your cloud workspace is ready. Import a JSON file above and choose Save to Cloud History."
-      : "Connected to local SQLite store. No saved scans yet — import a JSON file above and click Save to Local History.";
+    els.historyStatus.textContent = "Connected to local SQLite store. No saved scans yet — import a JSON file above and click Save to Local History.";
     return;
   }
 
-  els.historyStatus.textContent = state.cloudMode
-    ? `${scans.length} scan${scans.length === 1 ? "" : "s"} stored in your cloud workspace. Select a scan to load it.`
-    : `${scans.length} scan${scans.length === 1 ? "" : "s"} stored in local SQLite database. Select a scan to load it.`;
+  els.historyStatus.textContent = `${scans.length} scan${scans.length === 1 ? "" : "s"} stored in local SQLite database. Select a scan to load it.`;
   els.historyList.hidden = false;
 
   scans.forEach((scan) => {
@@ -3656,7 +3567,7 @@ function renderAiPanel() {
     : !state.loadedArtifact
       ? "Import or load an artifact to begin."
       : !savedScan
-        ? state.cloudMode ? "Save this artifact to Cloud History before using AI analysis." : "Save this artifact to Local History before using AI analysis."
+        ? "Save this artifact to Local History before using AI analysis."
         : !status
           ? "AI provider status could not be retrieved. Check the local API server."
           : !status.api_key_configured
@@ -3840,9 +3751,6 @@ async function refreshScanHistory() {
       throw new Error("API unhealthy");
     }
 
-    state.cloudMode = false;
-    state.isAuthenticated = false;
-    state.csrfToken = null;
     applyModeBranding();
 
     const scansRes = await apiFetch("/api/scans");
@@ -3876,7 +3784,7 @@ async function loadStoredScan(scanId, triggerBtn = null) {
   }
   els.loadSpinner.hidden = false;
   els.loadStatus.dataset.state = "";
-  els.loadStatus.textContent = `Loading Scan #${scanId} from ${state.cloudMode ? "cloud" : "local SQLite"} history...`;
+  els.loadStatus.textContent = `Loading Scan #${scanId} from local SQLite history...`;
 
   try {
     const response = await apiFetch(`/api/scans/${encodeURIComponent(String(scanId))}`, {
@@ -3907,9 +3815,9 @@ async function loadStoredScan(scanId, triggerBtn = null) {
     switchView(state.activeView === "settings" ? "overview" : state.activeView);
 
     els.loadStatus.dataset.state = "success";
-    els.loadStatus.textContent = `Loaded Scan #${state.loadedScanId} (${displayName}) from ${state.cloudMode ? "cloud" : "local SQLite"} history.`;
+    els.loadStatus.textContent = `Loaded Scan #${state.loadedScanId} (${displayName}) from local SQLite history.`;
     await refreshAiHistory();
-    showToast(`Loaded Scan #${state.loadedScanId} from ${state.cloudMode ? "cloud" : "local"} history.`, "success");
+    showToast(`Loaded Scan #${state.loadedScanId} from local history.`, "success");
   } catch (error) {
     els.loadStatus.dataset.state = "error";
     const msg = text(error?.message, `Could not load Scan #${scanId}.`);
@@ -3936,7 +3844,7 @@ async function saveCurrentArtifactToHistory() {
   updateSaveButtonState();
   els.loadSpinner.hidden = false;
   els.loadStatus.dataset.state = "";
-  els.loadStatus.textContent = `Saving artifact to ${state.cloudMode ? "cloud" : "local SQLite"} history...`;
+  els.loadStatus.textContent = "Saving artifact to local SQLite history...";
 
   try {
     const response = await apiFetch("/api/scans", {
@@ -3959,7 +3867,7 @@ async function saveCurrentArtifactToHistory() {
     await refreshScanHistory();
     await refreshAiHistory();
 
-    const historyName = state.cloudMode ? "cloud history" : "local history";
+    const historyName = "local history";
     const message = data.duplicate
       ? `Artifact already exists in ${historyName} (Scan #${data.scan.id}).`
       : `Saved "${state.loadedArtifact.name}" to ${historyName} (Scan #${data.scan.id}).`;
