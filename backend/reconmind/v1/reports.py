@@ -203,7 +203,11 @@ def download_report(request: Request, report_id: str) -> Response:
         "json": "application/json; charset=utf-8",
     }.get(fmt, "text/plain; charset=utf-8")
     ext = {"markdown": "md", "html": "html", "json": "json"}.get(fmt, "txt")
-    filename = f"reconmind-{rep.get('report_type', 'report')}-{rid[:8]}.{ext}"
+    raw_report_type = str(rep.get("report_type") or "")
+    safe_report_type = (
+        raw_report_type if raw_report_type in {"executive", "technical"} else "report"
+    )
+    filename = f"reconmind-{safe_report_type}-{rid[:8]}.{ext}"
 
     return Response(
         content=str(rep.get("content") or ""),

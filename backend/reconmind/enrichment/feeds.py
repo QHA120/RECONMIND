@@ -120,7 +120,7 @@ class ThreatIntelFeedClient:
     ) -> None:
         if enabled is None:
             env_flag = os.environ.get("RECONMIND_ENRICHMENT_ENABLED", "false").strip().lower()
-            enabled = env_flag not in {"0", "false", "no", "off"}
+            enabled = env_flag in {"1", "true", "yes", "on"}
         self.enabled = enabled
         self.timeout = timeout
         self.nvd_api_key = (
