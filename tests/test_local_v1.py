@@ -127,6 +127,15 @@ def test_local_v1_upload_dedupe_projects_orgs_and_no_public_shares(
         assert revoked.status_code == 200
         assert revoked.json()["revoked"] is True
 
+        # Local retention sweep route returns expected purge counts.
+        sweep = client.post(f"/api/v1/orgs/{LOCAL_ORG_ID}/retention/sweep")
+        assert sweep.status_code == 200
+        sweep_body = sweep.json()
+        assert sweep_body["org_id"] == LOCAL_ORG_ID
+        assert sweep_body["scans_purged"] == 0
+        assert sweep_body["threads_purged"] == 0
+        assert sweep_body["reports_purged"] == 0
+
 
 def test_sqlite_data_client_filters_types_and_validation(tmp_path: Path) -> None:
     client = SQLiteDataClient(tmp_path / "unit.sqlite3")

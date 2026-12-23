@@ -64,81 +64,6 @@
     return node;
   }
 
-  function iconEl(name, extraClass = "") {
-    const i = document.createElement("i");
-    i.setAttribute("data-lucide", name);
-    i.className = `v1-lucide${extraClass ? ` ${extraClass}` : ""}`;
-    i.setAttribute("aria-hidden", "true");
-    return i;
-  }
-
-  function refreshLucideIcons(rootNode) {
-    if (window.lucide && typeof window.lucide.createIcons === "function") {
-      try {
-        window.lucide.createIcons({ root: rootNode || document });
-      } catch (_) {}
-    }
-  }
-
-  let particlesBooted = false;
-  async function ensureCyberParticles(enabled) {
-    const existing = document.getElementById("v1-tsparticles");
-    if (!enabled || prefersReducedMotion()) {
-      if (existing) existing.remove();
-      particlesBooted = false;
-      return;
-    }
-    if (!existing) {
-      const host = document.createElement("div");
-      host.id = "v1-tsparticles";
-      host.setAttribute("aria-hidden", "true");
-      document.body.prepend(host);
-    }
-    if (particlesBooted || !window.tsParticles || typeof window.tsParticles.load !== "function") {
-      return;
-    }
-    particlesBooted = true;
-    try {
-      await window.tsParticles.load("v1-tsparticles", {
-        fpsLimit: 60,
-        background: { color: "transparent" },
-        particles: {
-          number: { value: 42, density: { enable: true, area: 950 } },
-          color: { value: ["#00F0FF", "#8B5CF6", "#39FF88"] },
-          links: {
-            enable: true,
-            distance: 150,
-            color: "#00F0FF",
-            opacity: 0.16,
-            width: 1,
-          },
-          move: {
-            enable: true,
-            speed: 0.65,
-            outModes: { default: "bounce" },
-          },
-          opacity: { value: 0.35 },
-          size: { value: { min: 1, max: 2.4 } },
-        },
-        detectRetina: true,
-      });
-    } catch (_) {
-      particlesBooted = false;
-    }
-  }
-
-  function animateWithGsap(container) {
-    if (prefersReducedMotion() || !window.gsap || !container) return;
-    const targets = container.querySelectorAll(".v1-kpi-card, .v1-surface-card, .v1-settings-card");
-    if (targets.length) {
-      window.gsap.fromTo(
-        targets,
-        { opacity: 0, y: 10 },
-        { opacity: 1, y: 0, duration: 0.32, stagger: 0.04, ease: "power2.out", clearProps: "transform,opacity" }
-      );
-    }
-  }
-
   function readCsrfCookie() {
     for (const name of ["__Host-reconmind_csrf", "reconmind_csrf"]) {
       const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
@@ -865,9 +790,12 @@
   async function runOrgRetentionSweep() {
     if (!state.orgId) return;
     try {
-      const res = await apiV1("/api/v1/retention/sweep", { method: "POST" });
+      const res = await apiV1(
+        `/api/v1/orgs/${encodeURIComponent(state.orgId)}/retention/sweep`,
+        { method: "POST" }
+      );
       setBanner(
-        `Cleanup complete: removed ${res.deleted_scans} old scan(s) and ${res.deleted_reports} old report(s).`,
+        `Cleanup complete: removed ${res.scans_purged ?? 0} old scan(s), ${res.threads_purged ?? 0} AI thread(s), and ${res.reports_purged ?? 0} old report(s).`,
         "success"
       );
       await refreshWorkspaceData();
@@ -2334,7 +2262,7 @@
         el(
           "p",
           "v1-settings-card-sub",
-          "This runs your organization's retention policy sweep, permanently removing scan artifacts and reports older than your plan's retention window."
+          "This runs your workspace retention sweep, permanently removing scans, AI threads, and reports older than the configured local retention window."
         )
       );
       win.appendChild(body);
@@ -3720,7 +3648,6 @@
     if (!state.v1Available) {
       if (root) root.remove();
       closeActiveDialog();
-      ensureCyberParticles(false);
       return;
     }
     const dashEl = document.getElementById("dashboard");
@@ -3770,9 +3697,6 @@
     }
 
     renderActiveDialog();
-    ensureCyberParticles(Boolean(state.v1Available));
-    refreshLucideIcons(root);
-    animateWithGsap(root);
   }
 
   document.addEventListener("click", (event) => {
