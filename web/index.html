@@ -17,52 +17,6 @@
   <body>
     <a class="skip-link" href="#main-content">Skip to main content</a>
 
-    <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden>
-      <div class="auth-card">
-        <a class="auth-brand" href="./" aria-label="RECONMIND home">
-          <span class="brand-mark" aria-hidden="true">R</span>
-          <span>
-            <strong>RECONMIND</strong>
-            <small>CYBER COMMAND CENTER // 127.0.0.1:8765</small>
-          </span>
-        </a>
-
-        <p class="eyebrow" id="auth-eyebrow">RECONMIND ACCOUNT</p>
-        <h1 id="auth-title">Sign in</h1>
-        <p id="auth-description" class="auth-description">
-          Sign in to access your projects, security scans, and reports.
-        </p>
-
-        <form id="auth-form" class="auth-form">
-          <label class="auth-field" for="auth-email">
-            Email address
-            <input id="auth-email" name="email" type="email"
-              autocomplete="email" maxlength="320"
-              placeholder="you@example.com" required>
-          </label>
-
-          <label class="auth-field" for="auth-password">
-            Password
-            <input id="auth-password" name="password" type="password"
-              autocomplete="current-password" maxlength="1024"
-              placeholder="Enter your password" required>
-          </label>
-
-          <button id="auth-submit" class="btn btn-primary auth-submit" type="submit">
-            Sign in
-          </button>
-        </form>
-
-        <button id="auth-mode-toggle" class="auth-mode-toggle" type="button">
-          Need an account? Create one
-        </button>
-
-        <p id="auth-status" class="auth-status" role="status" aria-live="polite"></p>
-        <p class="auth-security-note">
-          Your session is protected by server-side token storage and secure browser cookies.
-        </p>
-      </div>
-    </section>
 
     <div class="app-shell">
       <div id="sidebar-backdrop" class="sidebar-backdrop" hidden></div>
@@ -191,9 +145,6 @@
           <div class="topbar-right">
             <div id="cloud-account" class="cloud-account" hidden>
               <span id="cloud-user-email" class="cloud-user-email"></span>
-              <button id="cloud-logout" class="btn btn-ghost btn-sm" type="button">
-                Sign out
-              </button>
             </div>
             <span id="local-api-badge" class="local-badge" title="Local viewer and same-origin SQLite API status">
               <span class="status-dot" aria-hidden="true"></span>
