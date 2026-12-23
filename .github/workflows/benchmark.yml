@@ -1,0 +1,95 @@
+name: Graph Benchmark
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      RECONMIND_TEST_PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install project and development dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Install Node dependencies and Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Run synthetic graph benchmark
+        shell: bash
+        run: |
+          npx playwright test --config=playwright.benchmark.config.js 2>&1 | tee "$RUNNER_TEMP/benchmark.log"
+      - name: Write benchmark summary
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import shutil
+          from pathlib import Path
+
+          log_path = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "benchmark.log"
+          if not log_path.exists():
+              raise SystemExit(0)
+
+          artifact_dir = Path("test-results/benchmark")
+          artifact_dir.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(log_path, artifact_dir / "benchmark.log")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if not summary_path:
+              raise SystemExit(0)
+
+          rows = []
+          for line in log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+              stripped = line.strip()
+              if stripped.startswith("GRAPH_BENCHMARK "):
+                  rows.append(json.loads(stripped.removeprefix("GRAPH_BENCHMARK ")))
+
+          if not rows:
+              raise SystemExit(0)
+
+          lines = [
+              "## RECONMIND Graph Benchmark",
+              "",
+              "| Hosts | Nodes / Edges | Payload (KiB) | Import (ms) | Long Tasks (max ms) | Initial Graph (nodes / ms) | Zoom (ms) | Select (ms) | Heap MiB (import -> post) | DOM (start -> post) |",
+              "|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+          ]
+          for r in rows:
+              lines.append(
+                  f"| {r['hosts']} "
+                  f"| {r['expectedNodes']} / {r['expectedRelationships']} "
+                  f"| {r['payloadKiB']} "
+                  f"| {r['importDurationMs']} "
+                  f"| {r['longTaskCount']} ({r['longestLongTaskMs']}) "
+                  f"| {r['graphNodesInitiallyRendered']} / {r['graphInitialRenderMs']} "
+                  f"| {r['graphZoomUpdateMs']} "
+                  f"| {r['nodeSelectionUpdateMs']} "
+                  f"| {r['browserHeapUsedMiB']} -> {r['postInteractionHeapMiB']} "
+                  f"| {r['documentElementCount']} -> {r['postInteractionDomCount']} |"
+              )
+
+          with open(summary_path, "a", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+      - name: Upload benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: graph-benchmark-artifacts
+          path: test-results/benchmark
+          retention-days: 7
+          if-no-files-found: ignore
