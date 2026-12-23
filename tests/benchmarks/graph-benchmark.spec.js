@@ -84,6 +84,13 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
     }
   });
 
+  await page.route("**/api/v1/orgs", (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Not Found" }),
+    }),
+  );
   await page.goto("/");
   await expect(page.locator("#auth-screen")).toHaveCount(0);
 

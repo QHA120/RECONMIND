@@ -33,6 +33,16 @@ async function uploadJson(page, filename, payload) {
   });
 }
 
+async function stubV1Unavailable(page) {
+  await page.route("**/api/v1/orgs", (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Not Found" }),
+    }),
+  );
+}
+
 test.describe("RECONMIND local browser regression", () => {
   test("serves local health and baseline security headers without public docs", async ({ request }) => {
     const response = await request.get("/api/health");
@@ -67,6 +77,44 @@ test.describe("RECONMIND local browser regression", () => {
     await expect(page.locator("#scan-file")).toHaveCount(1);
     await expect(page.locator('[data-view="overview"]')).toHaveAttribute("aria-current", "page");
     expect(externalRequests).toEqual([]);
+  });
+
+  test("uploads a JSON artifact through the live local v1 SQLite workspace", async ({ page }) => {
+    const pageErrors = [];
+    const externalRequests = [];
+    const testOrigin = `http://127.0.0.1:${process.env.RECONMIND_BROWSER_TEST_PORT || "18765"}`;
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("request", (request) => {
+      const requestUrl = new URL(request.url());
+      if (requestUrl.origin !== testOrigin) {
+        externalRequests.push(request.url());
+      }
+    });
+
+    await page.goto("/");
+    await expect(page.locator("body")).toHaveClass(/v1-cloud-active/);
+
+    const uploadResponsePromise = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/v1/scans/upload" &&
+        response.request().method() === "POST",
+    );
+    await uploadJson(page, "v1-workspace-valid.json", validArtifact);
+    const uploadResponse = await uploadResponsePromise;
+    expect(uploadResponse.status()).toBe(201);
+    const uploadBody = await uploadResponse.json();
+    expect(uploadBody.scan?.id).toBeTruthy();
+
+    await expect(page.locator("#v1-workspace-root")).toBeVisible();
+    await expect(page.locator('[data-view="graph"]')).toHaveAttribute("aria-current", "page");
+    expect(externalRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
+});
+
+test.describe("RECONMIND legacy browser-memory viewer (v1 API unavailable)", () => {
+  test.beforeEach(async ({ page }) => {
+    await stubV1Unavailable(page);
   });
 
   test("shows each authentic import stage in order and then dismisses the pipeline", async ({ page }) => {
