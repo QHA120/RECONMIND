@@ -9,8 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from reconmind.core.audit import record_audit_event
 from reconmind.core.auth import get_runtime, require_authenticated_caller
-from reconmind.core.errors import APIv1Error, plan_limit_error
-from reconmind.core.org_context import PLAN_LIMITS, parse_uuid_str, require_org_context
+from reconmind.core.errors import APIv1Error
+from reconmind.core.org_context import parse_uuid_str, require_org_context
 from reconmind.reporting.generator import generate_security_report
 
 router = APIRouter(tags=["posture-and-retention"])
@@ -53,13 +53,6 @@ def create_posture_share(
 ) -> dict[str, Any]:
     caller = require_authenticated_caller(request)
     ctx = require_org_context(request, caller, min_role="analyst")
-
-    limits = PLAN_LIMITS.get(ctx.plan, PLAN_LIMITS["free"])
-    if not bool(limits.get("shared_posture_pages", False)):
-        raise plan_limit_error(
-            "shared_posture_pages",
-            f"Public executive posture shares require the team plan (current plan: {ctx.plan}).",
-        )
 
     runtime = get_runtime(request)
     norm_project_id: str | None = None
@@ -147,10 +140,7 @@ def create_posture_share(
         target=f"share:{created['id']}",
     )
 
-    return {
-        "share": created,
-        "public_path": f"/api/v1/public/posture/{share_token}",
-    }
+    return {"share": created}
 
 
 @router.delete("/posture/shares/{share_id}")

@@ -832,30 +832,31 @@
     }
   }
 
-  function createSharedPostureLink() {
+  function createPostureSnapshot() {
     if (!state.orgId) return;
     openHudModal({
-      eyebrow: "GOVERNANCE // EXTERNAL SHARE",
-      title: "Create Public Status Link",
-      subtitle: "Generates a read-only security posture summary link valid for 14 days.",
+      eyebrow: "GOVERNANCE // LOCAL SNAPSHOT",
+      title: "Save Posture Snapshot",
+      subtitle: "Saves a sanitized security posture summary in local SQLite (valid 14 days). Public share URLs are disabled in local mode.",
       fields: [
         {
           name: "title",
-          label: "Public Summary Page Title",
+          label: "Snapshot Title",
           placeholder: "Security Status Summary",
           defaultValue: "Security Status Summary",
           required: true,
           maxLength: 120,
         },
       ],
-      submitLabel: "Generate Link",
+      submitLabel: "Save Snapshot",
       onSubmit: async ({ title }) => {
-        if (!title) throw new Error("Please enter a title for the shared summary page.");
+        if (!title) throw new Error("Please enter a title for the posture snapshot.");
         const res = await apiV1("/api/v1/posture/shares", {
           method: "POST",
           body: JSON.stringify({ title, expires_in_days: 14 }),
         });
-        setBanner(`Created shareable link: ${res.public_path}`, "success");
+        const savedTitle = (res.share && res.share.title) || title;
+        setBanner(`Saved local posture snapshot: ${savedTitle}`, "success");
         await refreshWorkspaceData();
       },
     });
@@ -1960,23 +1961,23 @@
     planCard.appendChild(planTop);
     grid.appendChild(planCard);
 
-    // Card 2: External Posture Sharing & Retention Governance
+    // Card 2: Local Posture Snapshots & Retention Governance
     const govCard = el("div", "v1-settings-card");
     const govTop = el("div");
-    govTop.appendChild(el("h4", "v1-settings-card-title", "Sharing & Data Governance"));
+    govTop.appendChild(el("h4", "v1-settings-card-title", "Snapshots & Data Governance"));
     govTop.appendChild(
       el(
         "p",
         "v1-settings-card-sub",
-        "Publish a sanitized read-only status link or purge expired scan artifacts."
+        "Save a sanitized local posture snapshot or purge expired scan artifacts. Public share URLs are disabled."
       )
     );
     govCard.appendChild(govTop);
 
     const govBtns = el("div", "v1-filter-bar");
-    const shareBtn = el("button", "v1-btn v1-btn-primary v1-btn-sm", "Share Status Link");
+    const shareBtn = el("button", "v1-btn v1-btn-primary v1-btn-sm", "Save Posture Snapshot");
     shareBtn.type = "button";
-    shareBtn.addEventListener("click", () => createSharedPostureLink());
+    shareBtn.addEventListener("click", () => createPostureSnapshot());
     govBtns.appendChild(shareBtn);
 
     const sweepBtn = el("button", "v1-btn v1-btn-danger v1-btn-sm", "Clean Up Old Data");
@@ -1991,20 +1992,27 @@
     if (Array.isArray(state.postureShares) && state.postureShares.length) {
       const pillList = el("div", "v1-share-pill-list");
       for (const sh of state.postureShares) {
-        const shareUrl = `${window.location.origin}/api/v1/public/posture/${sh.share_token}`;
         const row = el("div", "v1-share-pill");
-        row.appendChild(el("span", "", `${sh.title || "Posture"} • /api/v1/public/posture/${sh.share_token}`));
-        const copyBtn = el("button", "v1-btn v1-btn-util v1-btn-sm", "Copy");
-        copyBtn.type = "button";
-        copyBtn.addEventListener("click", async () => {
-          try {
-            await navigator.clipboard.writeText(shareUrl);
-            setBanner("Copied public status link to clipboard.", "success");
-          } catch (_) {
-            setBanner(shareUrl, "info");
-          }
-        });
-        row.appendChild(copyBtn);
+        const statusText = sh.revoked_at ? "Revoked" : "Local snapshot";
+        const expiresDate = sh.expires_at ? String(sh.expires_at).slice(0, 10) : "";
+        const label = expiresDate && !sh.revoked_at
+          ? `${sh.title || "Posture"} • ${statusText} (expires ${expiresDate})`
+          : `${sh.title || "Posture"} • ${statusText}`;
+        row.appendChild(el("span", "", label));
+        if (!sh.revoked_at && sh.id) {
+          const revokeBtn = el("button", "v1-btn v1-btn-util v1-btn-sm", "Revoke");
+          revokeBtn.type = "button";
+          revokeBtn.addEventListener("click", async () => {
+            try {
+              await apiV1(`/api/v1/posture/shares/${sh.id}`, { method: "DELETE" });
+              setBanner("Revoked local posture snapshot.", "success");
+              await refreshWorkspaceData();
+            } catch (err) {
+              setBanner(err.message, "error");
+            }
+          });
+          row.appendChild(revokeBtn);
+        }
         pillList.appendChild(row);
       }
       govCard.appendChild(pillList);
