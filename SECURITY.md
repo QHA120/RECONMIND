@@ -31,3 +31,10 @@ RECONMIND is built to parse, enrich, and visualize security scan artifacts from 
 - External CVE threat-intel enrichment (CISA KEV, FIRST EPSS, NVD) is opt-in and **disabled by default** (`RECONMIND_ENRICHMENT_ENABLED=false`). When enabled, requests are restricted to HTTPS on allowlisted hosts (`www.cisa.gov`, `api.first.org`, `services.nvd.nist.gov`, port `443`), block redirects, enforce response-size caps (`16 MB` KEV catalog / `1 MB` single-CVE lookups), validate CVE ID format, and filter stored reference URLs to `http`/`https`.
 - OpenRouter requests pin the base URL to `https://openrouter.ai/api/v1`, disable redirects, enforce a `1 MB` response cap, drop hardcoded `HTTP-Referer` headers, and log only exception class names on copilot fallback.
 - Never commit `.env` files, API keys, certificates, or real scan exports to version control.
+
+## Supported Versions
+
+| Version | Supported |
+|---|---|
+| `0.1.x` | Yes |
+| `< 0.1.0` | No |

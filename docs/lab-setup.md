@@ -1,4 +1,4 @@
-# Isolated Lab Setup
+# Isolated Lab Setup (Optional)
 
 **Validation date:** October 2, 2026
 
@@ -6,11 +6,9 @@
 
 The lab must remain isolated from the normal Wi-Fi network. Vulnerable VMs must not use bridged networking through `en0`.
 
-## Host network observed
+## Host network isolation
 
-The Mac host was observed on Wi-Fi network `192.168.18.0/24` with host address `192.168.18.19` and gateway `192.168.18.1`.
-
-This is separate from the RECONMIND lab network.
+Keep the host's everyday Wi-Fi/LAN network (for example, `<your-home-lan>/24`) completely separate from the RECONMIND VirtualBox host-only lab network.
 
 ## Lab network
 
