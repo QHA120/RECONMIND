@@ -102,9 +102,30 @@ def test_local_v1_upload_dedupe_projects_orgs_and_no_public_shares(
         assert new_org.status_code in {200, 201}
         assert new_org.json()["organization"]["plan"] == "team"
 
-        # Unauthenticated public posture share URLs stay disabled locally.
-        pub = client.get("/api/v1/public/posture/" + "a" * 32)
-        assert pub.status_code == 404
+        # Local posture snapshot CRUD works without returning a public share path,
+        # and unauthenticated public URLs stay 404 even for a persisted token.
+        snap = client.post(
+            "/api/v1/posture/shares",
+            json={"title": "Local Q4 Snapshot", "expires_in_days": 14},
+        )
+        assert snap.status_code == 201
+        snap_body = snap.json()
+        assert "public_path" not in snap_body
+        share = snap_body["share"]
+        assert share["title"] == "Local Q4 Snapshot"
+
+        listed = client.get("/api/v1/posture/shares")
+        assert listed.status_code == 200
+        assert any(row["id"] == share["id"] for row in listed.json()["shares"])
+
+        pub_bogus = client.get("/api/v1/public/posture/" + "a" * 32)
+        assert pub_bogus.status_code == 404
+        pub_real = client.get(f"/api/v1/public/posture/{share['share_token']}")
+        assert pub_real.status_code == 404
+
+        revoked = client.delete(f"/api/v1/posture/shares/{share['id']}")
+        assert revoked.status_code == 200
+        assert revoked.json()["revoked"] is True
 
 
 def test_sqlite_data_client_filters_types_and_validation(tmp_path: Path) -> None:
