@@ -63,7 +63,7 @@ test.describe("RECONMIND local browser regression", () => {
 
     await page.goto("/");
     await expect(page).toHaveTitle(/RECONMIND/i);
-    await expect(page.locator("#auth-screen")).toBeHidden();
+    await expect(page.locator("#auth-screen")).toHaveCount(0);
     await expect(page.locator("#scan-file")).toHaveCount(1);
     await expect(page.locator('[data-view="overview"]')).toHaveAttribute("aria-current", "page");
     expect(externalRequests).toEqual([]);

@@ -216,19 +216,8 @@ const els = {
   drawerClose: document.querySelector("#drawer-close"),
 
   toastRegion: document.querySelector("#toast-region"),
-  authScreen: document.querySelector("#auth-screen"),
-  authForm: document.querySelector("#auth-form"),
-  authEmail: document.querySelector("#auth-email"),
-  authPassword: document.querySelector("#auth-password"),
-  authSubmit: document.querySelector("#auth-submit"),
-  authModeToggle: document.querySelector("#auth-mode-toggle"),
-  authTitle: document.querySelector("#auth-title"),
-  authEyebrow: document.querySelector("#auth-eyebrow"),
-  authDescription: document.querySelector("#auth-description"),
-  authStatus: document.querySelector("#auth-status"),
   cloudAccount: document.querySelector("#cloud-account"),
   cloudUserEmail: document.querySelector("#cloud-user-email"),
-  cloudLogout: document.querySelector("#cloud-logout"),
   brandVersion: document.querySelector("#brand-version"),
   boundaryTitle: document.querySelector("#boundary-title"),
   boundaryDescription: document.querySelector(".boundary-card p"),
@@ -241,7 +230,6 @@ const state = {
   cloudMode: false,
   isAuthenticated: false,
   csrfToken: null,
-  authMode: "login",
   loadedArtifact: null,
   rawPayload: null,
   loadedScanId: null,
@@ -280,11 +268,6 @@ function readCookie(name) {
   }
 
   return "";
-}
-
-function setAuthStatus(message, tone = "") {
-  els.authStatus.textContent = message;
-  els.authStatus.dataset.state = tone;
 }
 
 function applyModeBranding() {
@@ -337,208 +320,23 @@ async function apiFetch(url, options = {}) {
     credentials: "same-origin",
   });
 
-  if (
-    response.status === 401 &&
-    state.cloudMode &&
-    state.isAuthenticated &&
-    url !== "/api/auth/logout"
-  ) {
-    handleCloudLoggedOut(
-      "Your session has expired. Please sign in again."
-    );
-  }
 
   return response;
-}
-
-function updateAuthModeUi() {
-  const signup = state.authMode === "signup";
-
-  els.authTitle.textContent = signup
-    ? "Create your account."
-    : "Welcome back.";
-
-  els.authEyebrow.textContent = signup
-    ? "CREATE YOUR SECURE WORKSPACE"
-    : "SECURE WORKSPACE ACCESS";
-
-  els.authDescription.textContent = signup
-    ? "Create an account to keep your scan history and security analysis in your private workspace."
-    : "Sign in to access your private scan history and security analysis workspace.";
-
-  els.authSubmit.textContent = signup
-    ? "Create account"
-    : "Sign in";
-
-  els.authModeToggle.textContent = signup
-    ? "Already have an account? Sign in"
-    : "Need an account? Create one";
-
-  els.authPassword.autocomplete = signup
-    ? "new-password"
-    : "current-password";
-
-  setAuthStatus("");
 }
 
 function updateCloudAccountUi(user) {
   if (!state.cloudMode) {
     els.cloudUserEmail.textContent = "OP // LOCAL-SQLITE";
-    if (els.cloudLogout) {
-      els.cloudLogout.hidden = true;
-    }
     els.cloudAccount.hidden = false;
     return;
   }
 
-  if (els.cloudLogout) {
-    els.cloudLogout.hidden = false;
-  }
   els.cloudUserEmail.textContent =
     typeof user?.email === "string" && user.email.trim()
       ? user.email.trim()
       : "Cloud account";
 
   els.cloudAccount.hidden = !state.isAuthenticated;
-}
-
-function handleCloudLoggedOut(message = "") {
-  state.isAuthenticated = false;
-  state.csrfToken = null;
-  state.historyScans = [];
-  state.aiStatus = null;
-  state.aiHistory = [];
-  state.selectedAiAnalysisId = null;
-  state.aiResultData = null;
-  state.isAiAnalyzing = false;
-  state.isSaving = false;
-
-  els.authScreen.hidden = false;
-  els.cloudAccount.hidden = true;
-  document.body.classList.add("cloud-auth-locked");
-
-  clearDashboard();
-  updateCloudAccountUi(null);
-  updateApiConnectionUi(false);
-  if (typeof window.__v1SyncAuthState === "function") {
-    window.__v1SyncAuthState(false);
-  }
-
-  if (message) {
-    setAuthStatus(message, "info");
-  }
-}
-
-async function submitCloudAuth(event) {
-  event.preventDefault();
-
-  if (!state.cloudMode) {
-    return;
-  }
-
-  const email = els.authEmail.value.trim();
-  const password = els.authPassword.value;
-
-  els.authSubmit.disabled = true;
-
-  setAuthStatus(
-    state.authMode === "signup"
-      ? "Creating account..."
-      : "Signing in..."
-  );
-
-  try {
-    const response = await apiFetch(
-      `/api/auth/${state.authMode}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      }
-    );
-
-    const data = await response.json().catch(() => null);
-
-    if (response.status === 202 && data?.confirmation_required) {
-      state.authMode = "login";
-      updateAuthModeUi();
-
-      setAuthStatus(
-        "Account created. Check your email for the confirmation link before signing in.",
-        "success"
-      );
-      return;
-    }
-
-    if (!response.ok || data?.authenticated !== true) {
-      throw new Error(
-        text(data?.detail, "Authentication failed. Please try again.")
-      );
-    }
-
-    const csrf = (readCookie("__Host-reconmind_csrf") || readCookie("reconmind_csrf"));
-
-    if (!csrf) {
-      throw new Error(
-        "The secure session cookie is unavailable. Cloud access requires HTTPS."
-      );
-    }
-
-    state.isAuthenticated = true;
-    state.csrfToken = csrf;
-
-    els.authScreen.hidden = true;
-    document.body.classList.remove("cloud-auth-locked");
-
-    updateCloudAccountUi(data.user);
-    els.authForm.reset();
-    setAuthStatus("");
-
-    if (typeof window.__v1SyncAuthState === "function") {
-      await window.__v1SyncAuthState(true);
-    }
-    await refreshScanHistory();
-    showToast("Signed in to your cloud workspace.", "success");
-  } catch (error) {
-    setAuthStatus(
-      text(error?.message, "Authentication failed."),
-      "error"
-    );
-  } finally {
-    els.authSubmit.disabled = false;
-  }
-}
-
-async function signOutCloudAccount() {
-  if (!state.cloudMode || !state.isAuthenticated) {
-    return;
-  }
-
-  els.cloudLogout.disabled = true;
-
-  try {
-    const response = await apiFetch("/api/auth/logout", {
-      method: "POST",
-    });
-
-    if (!response.ok) {
-      const data = await response.json().catch(() => null);
-      throw new Error(
-        text(data?.detail, "Could not sign out.")
-      );
-    }
-
-    handleCloudLoggedOut("You have signed out.");
-    els.authForm.reset();
-    showToast("Signed out of your cloud workspace.", "success");
-  } catch (error) {
-    showToast(
-      text(error?.message, "Could not sign out."),
-      "error"
-    );
-  } finally {
-    els.cloudLogout.disabled = false;
-  }
 }
 
 /* ---------- Utility Helpers ---------- */
@@ -4042,49 +3840,10 @@ async function refreshScanHistory() {
       throw new Error("API unhealthy");
     }
 
-    state.cloudMode = healthData.mode === "cloud";
+    state.cloudMode = false;
+    state.isAuthenticated = false;
+    state.csrfToken = null;
     applyModeBranding();
-
-    if (state.cloudMode) {
-      const sessionRes = await apiFetch("/api/auth/session");
-
-      if (!sessionRes.ok) {
-        throw new Error("Cloud session check unavailable");
-      }
-
-      const sessionData = await sessionRes.json();
-
-      if (sessionData?.authenticated !== true) {
-        handleCloudLoggedOut();
-        return;
-      }
-
-      const csrf = (readCookie("__Host-reconmind_csrf") || readCookie("reconmind_csrf"));
-
-      if (!csrf) {
-        handleCloudLoggedOut(
-          "Secure session cookie is missing. Please sign in again."
-        );
-        return;
-      }
-
-      state.isAuthenticated = true;
-      state.csrfToken = csrf;
-
-      els.authScreen.hidden = true;
-      document.body.classList.remove("cloud-auth-locked");
-      updateCloudAccountUi(sessionData.user);
-      if (typeof window.__v1SyncAuthState === "function") {
-        window.__v1SyncAuthState(true);
-      }
-    } else {
-      state.isAuthenticated = false;
-      state.csrfToken = null;
-
-      els.authScreen.hidden = true;
-      updateCloudAccountUi(null);
-      document.body.classList.remove("cloud-auth-locked");
-    }
 
     const scansRes = await apiFetch("/api/scans");
 
@@ -4102,16 +3861,6 @@ async function refreshScanHistory() {
     await refreshAiStatus();
     renderHistoryList();
   } catch {
-    if (
-      state.cloudMode &&
-      !state.isAuthenticated &&
-      els.authScreen.hidden
-    ) {
-      handleCloudLoggedOut(
-        "Cloud services are temporarily unavailable. Please try again."
-      );
-    }
-
     state.historyScans = [];
     updateApiConnectionUi(false);
     state.aiStatus = null;
@@ -4812,13 +4561,4 @@ els.aiRunButton.addEventListener("click", runAiAnalysis);
 els.saveHistoryBtn.addEventListener("click", saveCurrentArtifactToHistory);
 els.refreshHistoryBtn.addEventListener("click", refreshScanHistory);
 
-els.authModeToggle.addEventListener("click", () => {
-  state.authMode = state.authMode === "login" ? "signup" : "login";
-  updateAuthModeUi();
-});
-
-els.authForm.addEventListener("submit", submitCloudAuth);
-els.cloudLogout.addEventListener("click", signOutCloudAccount);
-
-updateAuthModeUi();
 refreshScanHistory();

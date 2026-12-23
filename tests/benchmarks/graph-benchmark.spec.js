@@ -85,7 +85,7 @@ test("benchmarks RECONMIND graph import and interaction at four artifact sizes",
   });
 
   await page.goto("/");
-  await expect(page.locator("#auth-screen")).toBeHidden();
+  await expect(page.locator("#auth-screen")).toHaveCount(0);
 
   const results = [];
 
