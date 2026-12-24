@@ -950,6 +950,19 @@ body.cyber-fx-scanlines::after {
   font-size: 0.7rem;
   font-weight: 700;
 }
+.v1-eff-sev-badge {
+  display: inline-block;
+  margin-left: 0.35rem;
+  padding: 0.1rem 0.38rem;
+  border: 1px dashed currentColor;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+  opacity: 0.9;
+  cursor: help;
+}
 .v1-inspector-box {
   margin-bottom: 1rem;
 }

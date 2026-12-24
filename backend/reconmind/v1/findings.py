@@ -13,6 +13,7 @@ from reconmind.core.errors import APIv1Error, DataAPIError, DataAPIUnavailable
 from reconmind.core.org_context import parse_uuid_str, require_org_context
 from reconmind.enrichment.attack_map import describe_technique_ids
 from reconmind.enrichment.service import enrich_finding_record
+from reconmind.importers.normalize import normalize_severity
 
 router = APIRouter(tags=["findings"])
 
@@ -78,6 +79,32 @@ def _validate_status_note(target_status: str, note: str | None) -> str | None:
     return cleaned or None
 
 
+_SEVERITY_RANK: dict[str, int] = {
+    "info": 0,
+    "low": 1,
+    "medium": 2,
+    "high": 3,
+    "critical": 4,
+}
+
+
+def _derive_effective_severity(row: dict[str, Any]) -> tuple[str, str]:
+    raw_sev = row.get("severity")
+    scanner_sev = normalize_severity(raw_sev if isinstance(raw_sev, str) else None)
+    raw_cvss = row.get("cvss")
+    cvss_val: float | None = None
+    if raw_cvss is not None:
+        try:
+            cvss_val = float(raw_cvss)
+        except (TypeError, ValueError):
+            cvss_val = None
+    if cvss_val is not None:
+        cvss_sev = normalize_severity(None, cvss=cvss_val)
+        if _SEVERITY_RANK.get(cvss_sev, 0) > _SEVERITY_RANK.get(scanner_sev, 0):
+            return cvss_sev, "cvss"
+    return scanner_sev, "scanner"
+
+
 def _decorate_finding(row: dict[str, Any], asset_obj: dict[str, Any] | None) -> dict[str, Any]:
     techniques = describe_technique_ids(
         list(row.get("techniques") or []),
@@ -87,8 +114,11 @@ def _decorate_finding(row: dict[str, Any], asset_obj: dict[str, Any] | None) -> 
         cwe_ids=list(row.get("cwe_ids") or []),
         title=str(row.get("title") or ""),
     )
+    effective_severity, severity_source = _derive_effective_severity(row)
     return {
         **row,
+        "effective_severity": effective_severity,
+        "severity_source": severity_source,
         "attack_techniques": techniques,
         "asset": {
             "id": asset_obj.get("id") if asset_obj else row.get("asset_id"),
