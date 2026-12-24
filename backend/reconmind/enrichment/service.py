@@ -218,7 +218,7 @@ def enrich_scan_findings(
     )
     score_weights = org_rows[0].get("score_weights") if org_rows else None
 
-    findings = data_client.org_request(
+    last_scan_findings = data_client.org_request(
         "GET",
         "findings",
         access_token=access_token,
@@ -228,6 +228,45 @@ def enrich_scan_findings(
             "last_scan_id": f"eq.{scan_id}",
         },
     )
+    findings_by_id: dict[str, dict[str, Any]] = {}
+    for row in last_scan_findings:
+        fid = row.get("id")
+        if fid is not None:
+            findings_by_id[str(fid)] = row
+
+    obs_rows = data_client.org_request(
+        "GET",
+        "finding_observations",
+        access_token=access_token,
+        params={
+            "select": "finding_id",
+            "org_id": f"eq.{org_id}",
+            "scan_id": f"eq.{scan_id}",
+        },
+    )
+    observed_ids = sorted(
+        {str(row["finding_id"]) for row in obs_rows if row.get("finding_id") is not None}
+    )
+    missing_ids = [fid for fid in observed_ids if fid not in findings_by_id]
+    chunk_size = 100
+    for start in range(0, len(missing_ids), chunk_size):
+        chunk = missing_ids[start : start + chunk_size]
+        extra_findings = data_client.org_request(
+            "GET",
+            "findings",
+            access_token=access_token,
+            params={
+                "select": "*",
+                "org_id": f"eq.{org_id}",
+                "id": f"in.({','.join(chunk)})",
+            },
+        )
+        for row in extra_findings:
+            fid = row.get("id")
+            if fid is not None:
+                findings_by_id[str(fid)] = row
+
+    findings = list(findings_by_id.values())
     assets = data_client.org_request(
         "GET",
         "assets",
