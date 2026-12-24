@@ -10,8 +10,11 @@ from reconmind.importers.normalize import (
     NormalizedHostRecord,
     NormalizedPortObservation,
     ParsedScanArtifact,
+    ScanCoverage,
     classify_category,
     extract_cves,
+    extract_cwes,
+    normalize_location,
     normalize_severity,
     truncate_evidence,
 )
@@ -66,11 +69,16 @@ def import_burp_root(root: ET.Element) -> ParsedScanArtifact:
                 ),
             )
 
+        issue_rule_id = (
+            issue.findtext("type") or issue.findtext("serialNumber") or ""
+        ).strip()
         title = (issue.findtext("name") or "Burp Suite Issue").strip()
         path = (issue.findtext("path") or "").strip()
+        location = normalize_location(path)
         severity = normalize_severity(issue.findtext("severity"))
         detail = _decode_burp_text(issue.find("issueDetail"))
         background = _decode_burp_text(issue.find("issueBackground"))
+        vuln_class = _decode_burp_text(issue.find("vulnerabilityClassifications"))
 
         evidence_parts = [f"URL: {raw_host}{path}"] if raw_host else []
         if detail:
@@ -80,6 +88,7 @@ def import_burp_root(root: ET.Element) -> ParsedScanArtifact:
         evidence = "\n".join(evidence_parts)
 
         cves = extract_cves(title, detail, background)
+        cwes = extract_cwes(title, detail, background, vuln_class)
         category = classify_category(
             title=title,
             service=scheme,
@@ -102,6 +111,9 @@ def import_burp_root(root: ET.Element) -> ParsedScanArtifact:
                 evidence=truncate_evidence(evidence),
                 category=category,
                 source_tool="burp",
+                rule_id=issue_rule_id,
+                location=location,
+                cwe_ids=cwes,
             )
         )
 
@@ -109,10 +121,21 @@ def import_burp_root(root: ET.Element) -> ParsedScanArtifact:
         NormalizedHostRecord(asset=host_refs[ident], ports=list(host_ports[ident].values()))
         for ident in host_refs
     ]
+    coverage = ScanCoverage(
+        scope="matches_only",
+        host_identities=list(host_refs.keys()),
+        ports_by_host={
+            ident: sorted(f"{proto}/{port_n}" for port_n, proto in ports_map.keys())
+            for ident, ports_map in host_ports.items()
+        },
+        full_host_scan=False,
+        complete=True,
+    )
 
     return ParsedScanArtifact(
         source_tool="burp",
         scanned_at=None,
         hosts=hosts,
         findings=findings,
+        coverage=coverage,
     )

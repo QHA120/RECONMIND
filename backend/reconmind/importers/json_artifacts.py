@@ -8,8 +8,11 @@ from reconmind.importers.normalize import (
     NormalizedHostRecord,
     NormalizedPortObservation,
     ParsedScanArtifact,
+    ScanCoverage,
     classify_category,
     extract_cves,
+    extract_cwes,
+    parse_scan_timestamp,
     truncate_evidence,
 )
 
@@ -24,13 +27,15 @@ def import_json_artifact(data: dict[str, Any], *, source_tool: str) -> ParsedSca
     """Normalize existing Nmap JSON and RECONMIND summary JSON payloads."""
     source_meta = data.get("source") if isinstance(data.get("source"), dict) else {}
     scanned_at = (
-        str(source_meta.get("imported_at"))
+        parse_scan_timestamp(str(source_meta.get("imported_at")))
         if source_meta.get("imported_at")
         else None
     )
 
     hosts: list[NormalizedHostRecord] = []
     findings: list[NormalizedFinding] = []
+    host_identities: list[str] = []
+    checked_ports_by_host: dict[str, set[str]] = {}
 
     raw_hosts = data.get("hosts") if isinstance(data.get("hosts"), list) else []
     for host in raw_hosts:
@@ -60,21 +65,25 @@ def import_json_artifact(data: dict[str, Any], *, source_tool: str) -> ParsedSca
                 break
 
         asset = NormalizedAssetRef(ip=ip_addr, hostname=hostname)
-        if not asset.identity():
+        ident = asset.identity()
+        if not ident:
             continue
+        host_identities.append(ident)
+        checked_ports_by_host.setdefault(ident, set())
 
         port_observations: list[NormalizedPortObservation] = []
 
         for port_entry in host.get("ports") or []:
             if not isinstance(port_entry, dict):
                 continue
-            state = str(port_entry.get("state") or "open").lower()
-            if state != "open":
-                continue
             port_num = port_entry.get("port")
             if not isinstance(port_num, int) or not 1 <= port_num <= 65535:
                 continue
             protocol = str(port_entry.get("protocol") or "tcp").lower()
+            checked_ports_by_host[ident].add(f"{protocol}/{port_num}")
+            state = str(port_entry.get("state") or "open").lower()
+            if state != "open":
+                continue
             svc = port_entry.get("service") if isinstance(port_entry.get("service"), dict) else {}
             service_name = str(svc.get("name") or "")
             product = str(svc.get("product") or "")
@@ -97,6 +106,7 @@ def import_json_artifact(data: dict[str, Any], *, source_tool: str) -> ParsedSca
                 f"service={service_name}; product={product}; version={version}"
             )
             cves = extract_cves(evidence)
+            cwes = extract_cwes(evidence)
             category = classify_category(
                 title=title,
                 service=f"{service_name} {product}",
@@ -120,6 +130,9 @@ def import_json_artifact(data: dict[str, Any], *, source_tool: str) -> ParsedSca
                     evidence=truncate_evidence(evidence),
                     category=category,
                     source_tool=source_tool,
+                    rule_id=f"open_port:{protocol}/{port_num}",
+                    location="",
+                    cwe_ids=cwes,
                 )
             )
 
@@ -157,6 +170,7 @@ def import_json_artifact(data: dict[str, Any], *, source_tool: str) -> ParsedSca
                     f"service={service_name}; product={product}; version={version}"
                 )
                 cves = extract_cves(evidence)
+                cwes = extract_cwes(evidence)
                 category = classify_category(
                     title=title,
                     service=f"{service_name} {product}",
@@ -180,14 +194,29 @@ def import_json_artifact(data: dict[str, Any], *, source_tool: str) -> ParsedSca
                         evidence=truncate_evidence(evidence),
                         category=category,
                         source_tool=source_tool,
+                        rule_id=(
+                            f"open_service:{protocol}/"
+                            f"{port_opt if port_opt is not None else 'none'}:"
+                            f"{service_name.strip().lower()}"
+                        ),
+                        location="",
+                        cwe_ids=cwes,
                     )
                 )
 
         hosts.append(NormalizedHostRecord(asset=asset, ports=port_observations))
 
+    coverage = ScanCoverage(
+        scope="port_list",
+        host_identities=host_identities,
+        ports_by_host={k: sorted(v) for k, v in checked_ports_by_host.items()},
+        full_host_scan=False,
+        complete=True,
+    )
     return ParsedScanArtifact(
         source_tool=source_tool,
         scanned_at=scanned_at,
         hosts=hosts,
         findings=findings,
+        coverage=coverage,
     )

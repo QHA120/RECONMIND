@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -39,6 +40,8 @@ _TABLE_MAP: dict[str, str] = {
     "import_jobs": "v1_import_jobs",
     "assets": "v1_assets",
     "findings": "v1_findings",
+    "finding_observations": "v1_finding_observations",
+    "finding_source_state": "v1_finding_source_state",
     "finding_events": "v1_finding_events",
     "enrichment_cache": "v1_enrichment_cache",
     "ai_threads": "v1_ai_threads",
@@ -71,7 +74,7 @@ _TABLE_COLUMNS: dict[str, frozenset[str]] = {
     "scans": frozenset({
         "id", "org_id", "project_id", "source_tool", "original_filename",
         "file_hash", "scanned_at", "storage_path", "status", "finding_count",
-        "asset_count", "enrichment_status", "created_by", "created_at",
+        "asset_count", "enrichment_status", "coverage", "created_by", "created_at",
     }),
     "import_jobs": frozenset({
         "id", "org_id", "project_id", "scan_id", "status", "progress",
@@ -87,10 +90,24 @@ _TABLE_COLUMNS: dict[str, frozenset[str]] = {
         "id", "org_id", "project_id", "asset_id", "fingerprint", "title",
         "port", "protocol", "service", "product", "version", "cve_ids",
         "cvss", "severity", "evidence", "status", "status_note",
+        "status_source", "status_updated_at",
         "first_scan_id", "last_scan_id", "priority_score", "in_kev",
         "epss", "epss_percentile", "techniques", "category", "source_tool",
+        "source_tools", "observation_count", "match_reason", "possible_duplicate_ids",
         "score_breakdown", "enrichment_status", "enriched_at", "cwe_ids",
         "created_at", "updated_at",
+    }),
+    "finding_observations": frozenset({
+        "id", "org_id", "project_id", "finding_id", "scan_id", "asset_id",
+        "source_tool", "rule_id", "location", "title", "port", "protocol",
+        "service", "product", "version", "cve_ids", "cwe_ids", "cvss",
+        "severity", "evidence", "match_reason", "observed_at", "obs_hash",
+        "created_at",
+    }),
+    "finding_source_state": frozenset({
+        "id", "org_id", "project_id", "finding_id", "source_tool", "state",
+        "last_seen_scan_id", "last_seen_at", "last_checked_scan_id",
+        "last_checked_at", "updated_at",
     }),
     "finding_events": frozenset({
         "id", "org_id", "project_id", "asset_id", "finding_id",
@@ -121,7 +138,8 @@ _TABLE_COLUMNS: dict[str, frozenset[str]] = {
 
 _UUID_ID_TABLES = frozenset({
     "organizations", "projects", "scans", "import_jobs", "assets",
-    "findings", "ai_threads", "ai_messages", "reports", "posture_shares",
+    "findings", "finding_observations", "finding_source_state",
+    "ai_threads", "ai_messages", "reports", "posture_shares",
 })
 
 _BOOL_COLUMNS: dict[str, frozenset[str]] = {
@@ -132,8 +150,13 @@ _BOOL_COLUMNS: dict[str, frozenset[str]] = {
 
 _JSON_COLUMNS: dict[str, frozenset[str]] = {
     "organizations": frozenset({"branding", "score_weights"}),
+    "scans": frozenset({"coverage"}),
     "assets": frozenset({"tags", "services"}),
-    "findings": frozenset({"cve_ids", "techniques", "score_breakdown", "cwe_ids"}),
+    "findings": frozenset({
+        "cve_ids", "techniques", "score_breakdown", "cwe_ids",
+        "source_tools", "possible_duplicate_ids",
+    }),
+    "finding_observations": frozenset({"cve_ids", "cwe_ids"}),
     "enrichment_cache": frozenset({"cwe_ids", "references_json"}),
     "ai_messages": frozenset({"citations"}),
     "reports": frozenset({"metadata"}),
@@ -147,12 +170,14 @@ _INT_COLUMNS: dict[str, frozenset[str]] = {
     "scans": frozenset({"finding_count", "asset_count"}),
     "import_jobs": frozenset({"progress", "total_items", "processed_items"}),
     "assets": frozenset({"criticality"}),
-    "findings": frozenset({"port"}),
+    "findings": frozenset({"port", "observation_count"}),
+    "finding_observations": frozenset({"port"}),
     "finding_events": frozenset({"id"}),
 }
 
 _FLOAT_COLUMNS: dict[str, frozenset[str]] = {
     "findings": frozenset({"cvss", "priority_score", "epss", "epss_percentile"}),
+    "finding_observations": frozenset({"cvss"}),
     "enrichment_cache": frozenset({"cvss", "epss", "epss_percentile"}),
 }
 
@@ -167,6 +192,8 @@ _NOW_COLUMNS: dict[str, tuple[str, ...]] = {
     "import_jobs": ("created_at", "updated_at"),
     "assets": ("first_seen", "last_seen", "created_at", "updated_at"),
     "findings": ("created_at", "updated_at"),
+    "finding_observations": ("created_at",),
+    "finding_source_state": ("updated_at",),
     "finding_events": ("at",),
     "enrichment_cache": ("fetched_at",),
     "ai_threads": ("created_at", "updated_at"),
@@ -416,6 +443,59 @@ CREATE INDEX IF NOT EXISTS idx_v1_reports_org_created
     ON v1_reports (org_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_v1_posture_shares_org_created
     ON v1_posture_shares (org_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS v1_finding_observations (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES v1_organizations(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES v1_projects(id) ON DELETE CASCADE,
+    finding_id TEXT NOT NULL REFERENCES v1_findings(id) ON DELETE CASCADE,
+    scan_id TEXT NOT NULL REFERENCES v1_scans(id) ON DELETE CASCADE,
+    asset_id TEXT NOT NULL REFERENCES v1_assets(id) ON DELETE CASCADE,
+    source_tool TEXT NOT NULL DEFAULT 'unknown',
+    rule_id TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL DEFAULT '',
+    port INTEGER,
+    protocol TEXT NOT NULL DEFAULT 'tcp',
+    service TEXT NOT NULL DEFAULT '',
+    product TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    cve_ids TEXT NOT NULL DEFAULT '[]',
+    cwe_ids TEXT NOT NULL DEFAULT '[]',
+    cvss REAL,
+    severity TEXT NOT NULL DEFAULT 'info',
+    evidence TEXT NOT NULL DEFAULT '',
+    match_reason TEXT NOT NULL DEFAULT 'new',
+    observed_at TEXT NOT NULL,
+    obs_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (org_id, scan_id, obs_hash)
+);
+
+CREATE INDEX IF NOT EXISTS idx_v1_obs_finding_observed
+    ON v1_finding_observations (finding_id, observed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_v1_obs_project_tool_asset
+    ON v1_finding_observations (org_id, project_id, source_tool, asset_id);
+CREATE INDEX IF NOT EXISTS idx_v1_obs_scan
+    ON v1_finding_observations (scan_id);
+
+CREATE TABLE IF NOT EXISTS v1_finding_source_state (
+    id TEXT PRIMARY KEY,
+    org_id TEXT NOT NULL REFERENCES v1_organizations(id) ON DELETE CASCADE,
+    project_id TEXT NOT NULL REFERENCES v1_projects(id) ON DELETE CASCADE,
+    finding_id TEXT NOT NULL REFERENCES v1_findings(id) ON DELETE CASCADE,
+    source_tool TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'open',
+    last_seen_scan_id TEXT REFERENCES v1_scans(id) ON DELETE SET NULL,
+    last_seen_at TEXT,
+    last_checked_scan_id TEXT REFERENCES v1_scans(id) ON DELETE SET NULL,
+    last_checked_at TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE (finding_id, source_tool)
+);
+
+CREATE INDEX IF NOT EXISTS idx_v1_source_state_project_tool
+    ON v1_finding_source_state (org_id, project_id, source_tool);
 """
 
 _OP_SQL = {
@@ -657,6 +737,118 @@ class SQLiteDataClient:
             (LOCAL_ORG_ID, period_start, period_end, now),
         )
 
+    def _migrate_schema(self, conn: sqlite3.Connection) -> None:
+        """Idempotently add upgraded columns and backfill legacy findings."""
+        def _cols(table: str) -> set[str]:
+            return {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+
+        scan_cols = _cols("v1_scans")
+        if "coverage" not in scan_cols:
+            conn.execute("ALTER TABLE v1_scans ADD COLUMN coverage TEXT NOT NULL DEFAULT '{}'")
+
+        finding_cols = _cols("v1_findings")
+        finding_additions = [
+            ("status_source", "TEXT NOT NULL DEFAULT 'auto'"),
+            ("status_updated_at", "TEXT"),
+            ("source_tools", "TEXT NOT NULL DEFAULT '[]'"),
+            ("observation_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("match_reason", "TEXT NOT NULL DEFAULT ''"),
+            ("possible_duplicate_ids", "TEXT NOT NULL DEFAULT '[]'"),
+        ]
+        for col_name, col_def in finding_additions:
+            if col_name not in finding_cols:
+                conn.execute(f"ALTER TABLE v1_findings ADD COLUMN {col_name} {col_def}")
+
+        # Backfill legacy findings that predate v1_finding_observations.
+        legacy_rows = conn.execute(
+            """
+            SELECT f.*,
+                   COALESCE(
+                       s.scanned_at, s.created_at, f.updated_at, f.created_at
+                   ) AS eff_observed_at
+            FROM v1_findings f
+            LEFT JOIN v1_scans s ON s.id = f.last_scan_id
+            WHERE NOT EXISTS (
+                SELECT 1 FROM v1_finding_observations o WHERE o.finding_id = f.id
+            )
+            """
+        ).fetchall()
+
+        now = _now_iso()
+        for row in legacy_rows:
+            fid = str(row["id"])
+            scan_id = str(row["last_scan_id"])
+            tool = str(row["source_tool"] or "unknown")
+            observed_at = str(row["eff_observed_at"] or now)
+            obs_hash = hashlib.sha256(f"backfill|{fid}|{scan_id}|{tool}".encode()).hexdigest()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO v1_finding_observations (
+                    id, org_id, project_id, finding_id, scan_id, asset_id,
+                    source_tool, rule_id, location, title, port, protocol,
+                    service, product, version, cve_ids, cwe_ids, cvss,
+                    severity, evidence, match_reason, observed_at, obs_hash, created_at
+                ) VALUES (
+                    ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?, ?, 'backfill', ?, ?, ?
+                )
+                """,
+                (
+                    str(uuid4()),
+                    row["org_id"],
+                    row["project_id"],
+                    fid,
+                    scan_id,
+                    row["asset_id"],
+                    tool,
+                    row["title"],
+                    row["port"],
+                    row["protocol"],
+                    row["service"],
+                    row["product"],
+                    row["version"],
+                    row["cve_ids"],
+                    row["cwe_ids"],
+                    row["cvss"],
+                    row["severity"],
+                    row["evidence"],
+                    observed_at,
+                    obs_hash,
+                    now,
+                ),
+            )
+            src_state = "fixed" if str(row["status"]) == "fixed" else "open"
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO v1_finding_source_state (
+                    id, org_id, project_id, finding_id, source_tool, state,
+                    last_seen_scan_id, last_seen_at, last_checked_scan_id,
+                    last_checked_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid4()),
+                    row["org_id"],
+                    row["project_id"],
+                    fid,
+                    tool,
+                    src_state,
+                    scan_id,
+                    observed_at,
+                    scan_id,
+                    observed_at,
+                    now,
+                ),
+            )
+            conn.execute(
+                """
+                UPDATE v1_findings
+                SET source_tools = ?, observation_count = 1
+                WHERE id = ? AND observation_count = 0
+                """,
+                (json.dumps([tool]), fid),
+            )
+
     def _ensure_schema(self) -> None:
         if self._initialized and self.database_path.is_file():
             return
@@ -665,6 +857,7 @@ class SQLiteDataClient:
                 return
             with self._connect() as conn:
                 conn.executescript(_SCHEMA_SQL)
+                self._migrate_schema(conn)
                 existing = conn.execute(
                     "SELECT 1 FROM v1_organizations LIMIT 1"
                 ).fetchone()

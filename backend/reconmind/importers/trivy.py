@@ -7,10 +7,13 @@ from reconmind.importers.normalize import (
     NormalizedFinding,
     NormalizedHostRecord,
     ParsedScanArtifact,
+    ScanCoverage,
     classify_category,
     extract_cves,
+    extract_cwes,
     normalize_severity,
     parse_cvss,
+    parse_scan_timestamp,
     truncate_evidence,
 )
 
@@ -25,12 +28,15 @@ def import_trivy_json(data: dict[str, Any]) -> ParsedScanArtifact:
 
     asset = NormalizedAssetRef(hostname=artifact_name, os=os_name)
     findings: list[NormalizedFinding] = []
+    scanned_targets: list[str] = []
 
     results = data.get("Results") if isinstance(data.get("Results"), list) else []
     for res in results:
         if not isinstance(res, dict):
             continue
-        target_name = str(res.get("Target") or artifact_name)
+        target_name = str(res.get("Target") or artifact_name).strip()
+        if target_name:
+            scanned_targets.append(target_name.lower())
         vulns = res.get("Vulnerabilities") if isinstance(res.get("Vulnerabilities"), list) else []
         for vuln in vulns:
             if not isinstance(vuln, dict):
@@ -47,6 +53,11 @@ def import_trivy_json(data: dict[str, Any]) -> ParsedScanArtifact:
             )
 
             cves = extract_cves(vuln_id, title)
+            raw_cwes = vuln.get("CweIDs")
+            cwe_candidates: list[str] = (
+                [str(c) for c in raw_cwes] if isinstance(raw_cwes, list) else []
+            )
+            location = f"{target_name}|{pkg_name}".lower() if pkg_name else target_name.lower()
             cvss_val: float | None = None
             cvss_map = vuln.get("CVSS")
             if isinstance(cvss_map, dict):
@@ -58,6 +69,7 @@ def import_trivy_json(data: dict[str, Any]) -> ParsedScanArtifact:
 
             severity = normalize_severity(str(vuln.get("Severity") or ""), cvss=cvss_val)
             desc = str(vuln.get("Description") or "").strip()
+            cwes = extract_cwes(*cwe_candidates, desc)
             evidence = "\n".join(
                 part
                 for part in (
@@ -92,13 +104,28 @@ def import_trivy_json(data: dict[str, Any]) -> ParsedScanArtifact:
                     evidence=truncate_evidence(evidence),
                     category=category,
                     source_tool="trivy",
+                    rule_id=vuln_id,
+                    location=location,
+                    cwe_ids=cwes,
                 )
             )
 
     hosts = [NormalizedHostRecord(asset=asset, ports=[])] if asset.identity() else []
+    coverage = ScanCoverage(
+        scope="target_manifest",
+        host_identities=[asset.identity()] if asset.identity() else [],
+        targets=sorted(set(scanned_targets)),
+        full_host_scan=False,
+        complete=True,
+    )
     return ParsedScanArtifact(
         source_tool="trivy",
-        scanned_at=str(data.get("CreatedAt")) if data.get("CreatedAt") else None,
+        scanned_at=(
+            parse_scan_timestamp(str(data.get("CreatedAt")))
+            if data.get("CreatedAt")
+            else None
+        ),
         hosts=hosts,
         findings=findings,
+        coverage=coverage,
     )

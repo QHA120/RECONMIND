@@ -22,8 +22,9 @@ _FINDING_SELECT = (
     "id,org_id,project_id,asset_id,fingerprint,title,port,protocol,"
     "service,product,version,cve_ids,cwe_ids,cvss,severity,status,status_note,"
     "priority_score,score_breakdown,in_kev,epss,epss_percentile,"
-    "techniques,category,source_tool,enrichment_status,enriched_at,"
-    "first_scan_id,last_scan_id,created_at,updated_at"
+    "techniques,category,source_tool,source_tools,observation_count,"
+    "match_reason,possible_duplicate_ids,status_source,status_updated_at,"
+    "enrichment_status,enriched_at,first_scan_id,last_scan_id,created_at,updated_at"
 )
 
 
@@ -252,6 +253,35 @@ def get_finding(request: Request, finding_id: str) -> dict[str, Any]:
                 "order": "at.asc,id.asc",
             },
         )
+        observations = runtime.data_client.org_request(
+            "GET",
+            "finding_observations",
+            access_token=caller.access_token,
+            params={
+                "select": (
+                    "id,finding_id,scan_id,asset_id,source_tool,rule_id,location,"
+                    "title,port,protocol,service,product,version,cve_ids,cwe_ids,"
+                    "cvss,severity,evidence,match_reason,observed_at,created_at"
+                ),
+                "org_id": f"eq.{ctx.org_id}",
+                "finding_id": f"eq.{fid}",
+                "order": "observed_at.desc,created_at.desc",
+            },
+        )
+        source_states = runtime.data_client.org_request(
+            "GET",
+            "finding_source_state",
+            access_token=caller.access_token,
+            params={
+                "select": (
+                    "id,finding_id,source_tool,state,last_seen_scan_id,"
+                    "last_seen_at,last_checked_scan_id,last_checked_at,updated_at"
+                ),
+                "org_id": f"eq.{ctx.org_id}",
+                "finding_id": f"eq.{fid}",
+                "order": "source_tool.asc",
+            },
+        )
     except APIv1Error:
         raise
     except DataAPIError as exc:
@@ -268,7 +298,12 @@ def get_finding(request: Request, finding_id: str) -> dict[str, Any]:
         ) from exc
 
     decorated = _decorate_finding(finding, assets[0] if assets else None)
-    return {"finding": decorated, "events": events}
+    return {
+        "finding": decorated,
+        "events": events,
+        "observations": observations,
+        "source_states": source_states,
+    }
 
 
 @router.post("/findings/{finding_id}/enrich")
@@ -347,6 +382,8 @@ def update_finding_status(
             body={
                 "status": payload.status,
                 "status_note": cleaned_note,
+                "status_source": "manual",
+                "status_updated_at": now_iso,
                 "updated_at": now_iso,
             },
         )
@@ -418,6 +455,8 @@ def bulk_update_findings(
             body={
                 "status": payload.status,
                 "status_note": cleaned_note,
+                "status_source": "manual",
+                "status_updated_at": now_iso,
                 "updated_at": now_iso,
             },
         )

@@ -8,10 +8,13 @@ from reconmind.importers.normalize import (
     NormalizedHostRecord,
     NormalizedPortObservation,
     ParsedScanArtifact,
+    ScanCoverage,
     classify_category,
     extract_cves,
+    extract_cwes,
     normalize_severity,
     parse_cvss,
+    parse_scan_timestamp,
     truncate_evidence,
 )
 
@@ -39,6 +42,19 @@ def import_openvas_root(root: ET.Element) -> ParsedScanArtifact:
     host_ports: dict[str, dict[tuple[int, str], NormalizedPortObservation]] = {}
     host_refs: dict[str, NormalizedAssetRef] = {}
     findings: list[NormalizedFinding] = []
+    scanned_at = parse_scan_timestamp(
+        root.findtext("report/scan_start")
+        or root.findtext("scan_start")
+        or root.findtext("creation_time")
+    )
+    for host_el in root.findall(".//report/host"):
+        ip_text = (host_el.findtext("ip") or "").strip()
+        if ip_text:
+            ref = NormalizedAssetRef(ip=ip_text)
+            rid = ref.identity()
+            if rid:
+                host_refs.setdefault(rid, ref)
+                host_ports.setdefault(rid, {})
 
     for result in root.findall(".//result"):
         host_el = result.find("host")
@@ -71,6 +87,7 @@ def import_openvas_root(root: ET.Element) -> ParsedScanArtifact:
             )
 
         nvt = result.find("nvt")
+        nvt_oid = (nvt.get("oid") or "").strip() if nvt is not None else ""
         title = (
             (nvt.findtext("name") if nvt is not None else None)
             or result.findtext("name")
@@ -95,6 +112,12 @@ def import_openvas_root(root: ET.Element) -> ParsedScanArtifact:
         description = (result.findtext("description") or "").strip()
         tags = (nvt.findtext("tags") if nvt is not None else "") or ""
         evidence = "\n".join(part for part in (description, tags.strip()) if part)
+        cwe_texts: list[str] = [description, tags]
+        if nvt is not None:
+            for ref in nvt.findall("refs/ref"):
+                if (ref.get("type") or "").lower() == "cwe" and ref.get("id"):
+                    cwe_texts.append(ref.get("id") or "")
+        cwes = extract_cwes(*cwe_texts)
 
         category = classify_category(
             title=title,
@@ -118,6 +141,9 @@ def import_openvas_root(root: ET.Element) -> ParsedScanArtifact:
                 evidence=truncate_evidence(evidence),
                 category=category,
                 source_tool="openvas",
+                rule_id=nvt_oid,
+                location="",
+                cwe_ids=cwes,
             )
         )
 
@@ -125,10 +151,21 @@ def import_openvas_root(root: ET.Element) -> ParsedScanArtifact:
         NormalizedHostRecord(asset=host_refs[ident], ports=list(host_ports[ident].values()))
         for ident in host_refs
     ]
+    coverage = ScanCoverage(
+        scope="host_list",
+        host_identities=list(host_refs.keys()),
+        ports_by_host={
+            ident: sorted(f"{proto}/{port_n}" for port_n, proto in ports_map.keys())
+            for ident, ports_map in host_ports.items()
+        },
+        full_host_scan=True,
+        complete=True,
+    )
 
     return ParsedScanArtifact(
         source_tool="openvas",
-        scanned_at=None,
+        scanned_at=scanned_at,
         hosts=hosts,
         findings=findings,
+        coverage=coverage,
     )
