@@ -30,6 +30,10 @@
     postureShares: [],
     selectedFindingIdx: -1,
     inspectedFinding: null,
+    findingDetailId: "",
+    findingDetailObservations: [],
+    findingDetailSourceStates: [],
+    findingDetailBusy: false,
     severityFilter: "",
     statusFilter: "open",
     attackTechniqueFilter: "",
@@ -634,6 +638,9 @@
     });
     setBanner(`Issue status updated to ${nextStatus.replace("_", " ")}.`, "success");
     await refreshWorkspaceData();
+    if (state.activeModal && state.activeModal.type === "finding" && state.activeModal.id === findingId) {
+      await loadFindingDetail(findingId);
+    }
   }
 
   async function updateFindingStatus(findingId, nextStatus) {
@@ -678,6 +685,9 @@
         "success"
       );
       await refreshWorkspaceData();
+      if (state.activeModal && state.activeModal.type === "finding" && state.activeModal.id === findingId) {
+        await loadFindingDetail(findingId);
+      }
     } catch (err) {
       setBanner(err.message, "error");
     }
@@ -705,6 +715,59 @@
       render();
     } catch (err) {
       setBanner(err.message, "error");
+    }
+  }
+
+  function formatObsTimestamp(raw) {
+    if (!raw) return "Unknown time";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return d.toISOString().replace("T", " ").slice(0, 16) + " UTC";
+  }
+
+  function formatMatchReason(reason) {
+    const r = String(reason || "").trim();
+    if (!r) return "new";
+    return r.replace(/_/g, " ");
+  }
+
+  function getFindingTools(f) {
+    if (Array.isArray(f.source_tools) && f.source_tools.length) {
+      return f.source_tools.map((t) => String(t).trim()).filter(Boolean);
+    }
+    return f.source_tool ? [String(f.source_tool).trim()] : [];
+  }
+
+  async function loadFindingDetail(findingId) {
+    if (!findingId) return;
+    state.findingDetailId = findingId;
+    state.findingDetailObservations = [];
+    state.findingDetailSourceStates = [];
+    state.findingDetailBusy = true;
+    if (state.activeModal && state.activeModal.type === "finding" && state.activeModal.id === findingId) {
+      render();
+    }
+    try {
+      const res = await apiV1(`/api/v1/findings/${findingId}`);
+      if (state.findingDetailId !== findingId) return;
+      if (res.finding) {
+        state.inspectedFinding = res.finding;
+      }
+      state.findingDetailObservations = Array.isArray(res.observations) ? res.observations : [];
+      state.findingDetailSourceStates = Array.isArray(res.source_states) ? res.source_states : [];
+    } catch (err) {
+      if (state.findingDetailId === findingId) {
+        state.findingDetailObservations = [];
+        state.findingDetailSourceStates = [];
+        setBanner((err && err.message) || "Could not load finding observation history.", "error");
+      }
+    } finally {
+      if (state.findingDetailId === findingId) {
+        state.findingDetailBusy = false;
+        if (state.activeModal && state.activeModal.type === "finding" && state.activeModal.id === findingId) {
+          render();
+        }
+      }
     }
   }
 
@@ -945,6 +1008,7 @@
     state.inspectedFinding = finding;
     state.activeModal = { type: "finding", id: finding.id };
     render();
+    loadFindingDetail(finding.id);
   }
 
   function openAssetDialog(asset) {
@@ -1548,6 +1612,24 @@
           metaParts.push(f.cve_ids.join(", "));
         }
         titleCell.appendChild(el("div", "v1-subline", metaParts.join(" • ")));
+        const tools = getFindingTools(f);
+        const obsCount = Number(f.observation_count || 0);
+        const dupIds = Array.isArray(f.possible_duplicate_ids) ? f.possible_duplicate_ids : [];
+        if (tools.length || obsCount > 0 || dupIds.length) {
+          const tagRow = el("div", "v1-finding-meta-tags");
+          for (const t of tools) {
+            tagRow.appendChild(el("span", "v1-obs-pill", t));
+          }
+          if (obsCount > 0) {
+            tagRow.appendChild(el("span", "v1-obs-pill is-count", `${obsCount} obs`));
+          }
+          if (dupIds.length) {
+            tagRow.appendChild(
+              el("span", "v1-dup-badge", `Possible duplicate (${dupIds.length})`)
+            );
+          }
+          titleCell.appendChild(tagRow);
+        }
         tr.appendChild(titleCell);
 
         const assetLabel =
@@ -1576,6 +1658,18 @@
             },
           })
         );
+        if (f.status_source) {
+          const isManual = f.status_source === "manual";
+          const srcTag = el(
+            "div",
+            `v1-status-src-tag ${isManual ? "is-manual" : "is-auto"}`,
+            isManual ? "Manual" : "Auto"
+          );
+          srcTag.title = isManual
+            ? "Manually set — rescans will respect this triage decision"
+            : "Automatically derived from scanner coverage state";
+          statusCell.appendChild(srcTag);
+        }
         tr.appendChild(statusCell);
 
         const inspectTd = el("td");
@@ -1953,6 +2047,8 @@
 
   function closeActiveDialog() {
     state.activeModal = null;
+    state.findingDetailId = "";
+    state.findingDetailBusy = false;
     const existing = document.getElementById("v1-detail-modal");
     if (existing) existing.remove();
   }
@@ -2043,7 +2139,12 @@
       body.appendChild(dz);
       win.appendChild(body);
     } else if (modal.type === "finding") {
-      const f = state.findings.find((item) => item.id === modal.id) || state.inspectedFinding;
+      const listFinding = state.findings.find((item) => item.id === modal.id);
+      const inspectedMatch =
+        state.inspectedFinding && state.inspectedFinding.id === modal.id
+          ? state.inspectedFinding
+          : null;
+      const f = inspectedMatch ? { ...(listFinding || {}), ...inspectedMatch } : listFinding;
       if (!f) {
         closeActiveDialog();
         return;
@@ -2071,6 +2172,14 @@
         ["Severity", `${String(f.severity || "info").toUpperCase()}${f.in_kev ? " • CISA KEV" : ""}`],
         ["Target Host", `${assetLabel} (${portLabel})`],
         ["CVE IDs", cveLabel],
+        [
+          "Observations",
+          `${Number(f.observation_count || 0)} (${getFindingTools(f).join(", ") || "unknown"})`,
+        ],
+        [
+          "Status Source",
+          `${f.status_source === "manual" ? "Manual override" : "Automated"} • ${formatMatchReason(f.match_reason)}`,
+        ],
       ]) {
         const st = el("div", "v1-dialog-stat");
         st.appendChild(el("div", "v1-dialog-stat-label", lbl));
@@ -2113,7 +2222,120 @@
         pillRow.appendChild(pBtn);
       }
       statusWrap.appendChild(pillRow);
+      if (f.status_updated_at) {
+        statusWrap.appendChild(
+          el(
+            "div",
+            "v1-subline",
+            `Status source: ${f.status_source === "manual" ? "manual override" : "auto-derived"} • updated ${formatObsTimestamp(f.status_updated_at)}`
+          )
+        );
+      }
       body.appendChild(statusWrap);
+
+      const dupIds = Array.isArray(f.possible_duplicate_ids) ? f.possible_duplicate_ids : [];
+      if (dupIds.length) {
+        const dupWrap = el("div", "v1-dup-panel");
+        dupWrap.appendChild(
+          el("div", "v1-dialog-stat-label", `Possible Duplicates (${dupIds.length})`)
+        );
+        dupWrap.appendChild(
+          el(
+            "div",
+            "v1-subline",
+            "Kept separate conservatively due to partial CVE, CWE, or location overlap. Click to inspect:"
+          )
+        );
+        const dupRow = el("div", "v1-dup-list");
+        for (const dupId of dupIds) {
+          const linked = state.findings.find((item) => item.id === dupId);
+          const label = linked
+            ? `${linked.title} (${linked.port ? `${linked.port}/${linked.protocol || "tcp"}` : "host"})`
+            : `Finding ${String(dupId).slice(0, 8)}`;
+          const dBtn = el("button", "v1-dup-link-btn", label);
+          dBtn.type = "button";
+          dBtn.addEventListener("click", () => {
+            openFindingDialog(linked || { id: dupId, title: label });
+          });
+          dupRow.appendChild(dBtn);
+        }
+        dupWrap.appendChild(dupRow);
+        body.appendChild(dupWrap);
+      }
+
+      const isDetailReady = state.findingDetailId === f.id && !state.findingDetailBusy;
+      const srcStates = isDetailReady ? state.findingDetailSourceStates : [];
+      const obsRows = isDetailReady ? state.findingDetailObservations : [];
+
+      const srcStateWrap = el("div", "v1-obs-section");
+      srcStateWrap.appendChild(
+        el("div", "v1-dialog-stat-label", `Per-Scanner State (${srcStates.length})`)
+      );
+      if (!isDetailReady) {
+        srcStateWrap.appendChild(el("div", "v1-subline", "Loading scanner state..."));
+      } else if (!srcStates.length) {
+        srcStateWrap.appendChild(el("div", "v1-subline", "No per-scanner state recorded yet."));
+      } else {
+        const stRow = el("div", "v1-src-state-row");
+        for (const st of srcStates) {
+          const stState = String(st.state || "open").toLowerCase();
+          const card = el("div", `v1-src-state-pill is-${stState}`);
+          card.appendChild(el("strong", "", String(st.source_tool || "unknown").toUpperCase()));
+          card.appendChild(el("span", "v1-src-state-val", stState.replace("_", " ")));
+          if (st.last_checked_at) {
+            card.title = `Last seen: ${formatObsTimestamp(st.last_seen_at)} • Last checked: ${formatObsTimestamp(st.last_checked_at)}`;
+          }
+          stRow.appendChild(card);
+        }
+        srcStateWrap.appendChild(stRow);
+      }
+      body.appendChild(srcStateWrap);
+
+      const obsWrap = el("div", "v1-obs-section");
+      obsWrap.appendChild(
+        el("div", "v1-dialog-stat-label", `Observations History (${isDetailReady ? obsRows.length : "..."})`)
+      );
+      if (!isDetailReady) {
+        obsWrap.appendChild(el("div", "v1-subline", "Loading observation history..."));
+      } else if (!obsRows.length) {
+        obsWrap.appendChild(el("div", "v1-subline", "No observations recorded for this finding."));
+      } else {
+        const obsList = el("div", "v1-obs-list");
+        for (const obs of obsRows) {
+          const card = el("div", "v1-obs-card");
+          const headRow = el("div", "v1-obs-head");
+          headRow.appendChild(el("span", "v1-obs-pill", String(obs.source_tool || "unknown")));
+          if (obs.rule_id) {
+            headRow.appendChild(el("span", "v1-mono v1-obs-rule", String(obs.rule_id)));
+          }
+          if (obs.match_reason) {
+            headRow.appendChild(el("span", "v1-obs-reason", formatMatchReason(obs.match_reason)));
+          }
+          headRow.appendChild(el("span", "v1-obs-time", formatObsTimestamp(obs.observed_at)));
+          card.appendChild(headRow);
+
+          const metaBits = [];
+          if (obs.severity) metaBits.push(String(obs.severity).toUpperCase());
+          if (obs.cvss !== null && obs.cvss !== undefined) metaBits.push(`CVSS ${obs.cvss}`);
+          if (obs.port !== null && obs.port !== undefined) metaBits.push(`${obs.port}/${obs.protocol || "tcp"}`);
+          if (obs.location) metaBits.push(`loc: ${obs.location}`);
+          if (Array.isArray(obs.cve_ids) && obs.cve_ids.length) {
+            metaBits.push(obs.cve_ids.join(", "));
+          }
+          if (obs.title) {
+            card.appendChild(el("div", "v1-obs-title", String(obs.title)));
+          }
+          if (metaBits.length) {
+            card.appendChild(el("div", "v1-subline", metaBits.join(" • ")));
+          }
+          if (obs.evidence) {
+            card.appendChild(el("pre", "v1-obs-evidence", String(obs.evidence)));
+          }
+          obsList.appendChild(card);
+        }
+        obsWrap.appendChild(obsList);
+      }
+      body.appendChild(obsWrap);
       win.appendChild(body);
 
       const foot = el("div", "v1-dialog-footer");

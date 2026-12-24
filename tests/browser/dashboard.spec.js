@@ -110,6 +110,106 @@ test.describe("RECONMIND local browser regression", () => {
     expect(externalRequests).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test("surfaces observation history, source states, and manual status overrides", async ({ page }) => {
+    const pageErrors = [];
+    const externalRequests = [];
+    const testOrigin = `http://127.0.0.1:${process.env.RECONMIND_BROWSER_TEST_PORT || "18765"}`;
+    page.on("pageerror", (error) => pageErrors.push(error.message));
+    page.on("request", (request) => {
+      const requestUrl = new URL(request.url());
+      if (requestUrl.origin !== testOrigin) {
+        externalRequests.push(request.url());
+      }
+    });
+
+    const fixture = {
+      scan: { scanner: "Nmap", purpose: "observation ui playwright fixture" },
+      source: { type: "playwright-obs-ui-test", authorization_required: "Test-only fixture" },
+      hosts: [
+        {
+          status: "up",
+          addresses: [{ address: "10.250.0.10", type: "ipv4" }],
+          hostnames: [{ name: "obs-ui-01.lab.test", type: "PTR" }],
+          ports: [
+            {
+              port: 443,
+              protocol: "tcp",
+              state: "open",
+              service: { name: "https", product: "nginx", version: "1.26" },
+            },
+          ],
+        },
+      ],
+    };
+
+    await page.goto("/");
+    await expect(page.locator("body")).toHaveClass(/v1-cloud-active/);
+
+    const uploadPromise = page.waitForResponse(
+      (res) =>
+        new URL(res.url()).pathname === "/api/v1/scans/upload" &&
+        res.request().method() === "POST",
+    );
+    await uploadJson(page, "obs-ui-fixture.json", fixture);
+    const uploadRes = await uploadPromise;
+    expect(uploadRes.status()).toBe(201);
+    const uploadBody = await uploadRes.json();
+    expect(uploadBody.scan?.finding_count).toBeGreaterThan(0);
+    const sourceTool = uploadBody.scan?.source_tool || "nmap";
+
+    const surfaceBtn = page.locator('.v1-rail-btn[title="Attack Surface"]');
+    await expect(surfaceBtn).toBeVisible();
+    await surfaceBtn.click();
+
+    const row = page.locator("#view-surface .v1-table tbody tr", { hasText: "obs-ui-01.lab.test" }).first();
+    await expect(row).toBeVisible();
+    await expect(row.locator(".v1-obs-pill", { hasText: sourceTool }).first()).toBeVisible();
+    await expect(row.locator(".v1-obs-pill.is-count")).toContainText("1 obs");
+    await expect(row.locator(".v1-status-src-tag.is-auto")).toContainText("Auto");
+
+    const detailPromise = page.waitForResponse(
+      (res) =>
+        /^\/api\/v1\/findings\/[^/]+$/.test(new URL(res.url()).pathname) &&
+        res.request().method() === "GET",
+    );
+    await row.getByRole("button", { name: "Inspect" }).click();
+    const detailRes = await detailPromise;
+    expect(detailRes.status()).toBe(200);
+
+    const dialog = page.locator("#v1-detail-modal");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Per-Scanner State (1)");
+    await expect(dialog.locator(".v1-src-state-pill")).toHaveCount(1);
+    await expect(dialog).toContainText("Observations History (1)");
+    await expect(dialog.locator(".v1-obs-card")).toHaveCount(1);
+
+    const patchFixedPromise = page.waitForResponse(
+      (res) =>
+        /^\/api\/v1\/findings\/[^/]+$/.test(new URL(res.url()).pathname) &&
+        res.request().method() === "PATCH",
+    );
+    await dialog.locator(".v1-status-pill-btn", { hasText: "Fixed" }).click();
+    const patchFixedRes = await patchFixedPromise;
+    expect(patchFixedRes.status()).toBe(200);
+    await expect(dialog).toContainText("Manual override");
+
+    const patchOpenPromise = page.waitForResponse(
+      (res) =>
+        /^\/api\/v1\/findings\/[^/]+$/.test(new URL(res.url()).pathname) &&
+        res.request().method() === "PATCH",
+    );
+    await dialog.locator(".v1-status-pill-btn", { hasText: "Open" }).click();
+    const patchOpenRes = await patchOpenPromise;
+    expect(patchOpenRes.status()).toBe(200);
+
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row.locator(".v1-status-src-tag.is-manual")).toContainText("Manual");
+
+    expect(externalRequests).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });
 
 test.describe("RECONMIND legacy browser-memory viewer (v1 API unavailable)", () => {
