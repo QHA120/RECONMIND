@@ -861,6 +861,7 @@ def test_legacy_sqlite_migration_backfills_observations_and_source_state(tmp_pat
         assert rows[0]["observation_count"] == 1
         assert rows[0]["source_tools"] == ["nmap"]
         assert rows[0]["status_source"] == "auto"
+        assert rows[0]["match_reason"] == "backfill"
         obs = client.org_request(
             "GET", "finding_observations", access_token="local", params={"select": "*"}
         )
@@ -873,3 +874,44 @@ def test_legacy_sqlite_migration_backfills_observations_and_source_state(tmp_pat
         assert len(states) == 1
         assert states[0]["source_tool"] == "nmap"
         assert states[0]["state"] == "open"
+
+    # Simulate an already-migrated DB where match_reason remained empty while
+    # ensuring non-empty match_reason values are preserved.
+    repair_conn = sqlite3.connect(db_path)
+    repair_conn.execute("UPDATE v1_findings SET match_reason = '' WHERE id = 'find-1'")
+    repair_conn.execute(
+        """
+        INSERT INTO v1_findings (
+            id, org_id, project_id, asset_id, fingerprint, title, port, protocol,
+            service, product, version, cve_ids, cvss, severity, evidence, status,
+            first_scan_id, last_scan_id, source_tool, source_tools,
+            observation_count, match_reason, created_at, updated_at
+        ) VALUES ('find-2', ?, ?, 'asset-1', 'fp-2', 'Existing Match', 443, 'tcp',
+                  'https', '', '', '[]', NULL, 'low', 'ev', 'open',
+                  'scan-1', 'scan-1', 'nmap', '["nmap"]', 1, 'exact_cve', ?, ?)
+        """,
+        (LOCAL_ORG_ID, LOCAL_PROJECT_ID, ts, ts),
+    )
+    repair_conn.execute(
+        """
+        INSERT INTO v1_finding_observations (
+            id, org_id, project_id, finding_id, scan_id, asset_id,
+            source_tool, title, severity, evidence, match_reason,
+            observed_at, obs_hash, created_at
+        ) VALUES ('obs-2', ?, ?, 'find-2', 'scan-1', 'asset-1',
+                  'nmap', 'Existing Match', 'low', 'ev', 'backfill', ?, 'hash-2', ?)
+        """,
+        (LOCAL_ORG_ID, LOCAL_PROJECT_ID, ts, ts),
+    )
+    repair_conn.commit()
+    repair_conn.close()
+
+    repaired_client = SQLiteDataClient(database_path=db_path)
+    repaired_rows = {
+        r["id"]: r
+        for r in repaired_client.org_request(
+            "GET", "findings", access_token="local", params={"select": "*"}
+        )
+    }
+    assert repaired_rows["find-1"]["match_reason"] == "backfill"
+    assert repaired_rows["find-2"]["match_reason"] == "exact_cve"
