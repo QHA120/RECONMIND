@@ -1600,6 +1600,22 @@
         sevCell.appendChild(
           el("span", `v1-sev-badge ${sevInfo.cls}`, `${sevInfo.icon} ${sevInfo.label}`)
         );
+        const effInfo = SEVERITY_META[f.effective_severity] || null;
+        if (
+          f.severity_source === "cvss" &&
+          effInfo &&
+          String(f.effective_severity).toLowerCase() !== String(f.severity || "info").toLowerCase()
+        ) {
+          const effBadge = el(
+            "span",
+            `v1-eff-sev-badge ${effInfo.cls}`,
+            `↑ ${effInfo.label.toUpperCase()}`
+          );
+          const cvssText =
+            f.cvss !== null && f.cvss !== undefined ? `CVSS ${f.cvss}` : "CVSS";
+          effBadge.title = `${cvssText} suggests ${effInfo.label.toUpperCase()} (scanner reported ${sevInfo.label.toUpperCase()})`;
+          sevCell.appendChild(effBadge);
+        }
         if (f.in_kev) {
           sevCell.appendChild(el("span", "v1-kev-badge", "KEV"));
         }
@@ -2167,9 +2183,18 @@
       const assetLabel = (f.asset && (f.asset.hostname || f.asset.ip)) || f.asset_id || "-";
       const portLabel = f.port ? `${f.port}/${f.protocol || "tcp"}` : (f.service || "-");
       const cveLabel = Array.isArray(f.cve_ids) && f.cve_ids.length ? f.cve_ids.join(", ") : "None mapped";
+      const rawSevLabel = String(f.severity || "info").toUpperCase();
+      const effSevLabel = String(f.effective_severity || rawSevLabel).toUpperCase();
+      const isCvssPromoted =
+        f.severity_source === "cvss" && effSevLabel !== rawSevLabel;
+      const cvssPart =
+        f.cvss !== null && f.cvss !== undefined ? ` • CVSS ${f.cvss}` : "";
+      const sevStatVal = `${rawSevLabel}${
+        isCvssPromoted ? `${cvssPart} (eff. ${effSevLabel})` : ""
+      }${f.in_kev ? " • CISA KEV" : ""}`;
       for (const [lbl, val] of [
         ["Risk Score", `${Number(f.priority_score || 0).toFixed(1)} / 100`],
-        ["Severity", `${String(f.severity || "info").toUpperCase()}${f.in_kev ? " • CISA KEV" : ""}`],
+        ["Severity", sevStatVal],
         ["Target Host", `${assetLabel} (${portLabel})`],
         ["CVE IDs", cveLabel],
         [
@@ -3537,9 +3562,18 @@
       drawer.appendChild(head);
 
       const meta = el("div", "v1-dialog-meta-grid");
+      const drawerRawSev = String(f.severity || "info").toUpperCase();
+      const drawerEffSev = String(f.effective_severity || drawerRawSev).toUpperCase();
+      const drawerPromoted =
+        f.severity_source === "cvss" && drawerEffSev !== drawerRawSev;
+      const drawerCvssPart =
+        f.cvss !== null && f.cvss !== undefined ? ` • CVSS ${f.cvss}` : "";
+      const drawerSevVal = `${drawerRawSev}${
+        drawerPromoted ? `${drawerCvssPart} (eff. ${drawerEffSev})` : ""
+      }${f.in_kev ? " • KEV" : ""}`;
       for (const [k, v] of [
         ["Risk Score", `${Number(f.priority_score || 0).toFixed(1)} / 100`],
-        ["Severity", `${String(f.severity || "info").toUpperCase()}${f.in_kev ? " • KEV" : ""}`],
+        ["Severity", drawerSevVal],
         ["Host", (asset && (asset.ip || asset.hostname)) || "-"],
         ["Port", f.port ? `${f.port}/${f.protocol || "tcp"}` : f.service || "-"],
       ]) {

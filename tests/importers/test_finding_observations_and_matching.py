@@ -17,6 +17,7 @@ from reconmind.sqlite_data_client import (
     LOCAL_USER_ID,
     SQLiteDataClient,
 )
+from reconmind.v1.findings import _derive_effective_severity
 
 
 def _upload(
@@ -1100,6 +1101,8 @@ def test_multiscanner_historical_cve_merge_and_enrichment(
         assert fa["epss"] == 0.92
         # Keep scanner-reported severity unchanged; risk signals update priority_score.
         assert fa["severity"] == "high"
+        assert fa["effective_severity"] == "critical"
+        assert fa["severity_source"] == "cvss"
         assert float(fa["priority_score"]) > score_before
         assert {s["source_tool"]: s["state"] for s in detail_a["source_states"]} == {
             "nessus": "open",
@@ -1113,8 +1116,28 @@ def test_multiscanner_historical_cve_merge_and_enrichment(
 
         detail_b = _get_detail(client, finding_b_pre["id"])
         fb = detail_b["finding"]
+        assert fb["severity"] == "high"
+        assert fb["effective_severity"] == "high"
+        assert fb["severity_source"] == "scanner"
         assert fb["possible_duplicate_ids"] == [fa["id"]]
         assert fa["possible_duplicate_ids"] == [fb["id"]]
+
+        list_resp = client.get("/api/v1/findings")
+        assert list_resp.status_code == 200, list_resp.text
+        listed_by_id = {r["id"]: r for r in list_resp.json()["findings"]}
+        assert listed_by_id[fa["id"]]["severity"] == "high"
+        assert listed_by_id[fa["id"]]["effective_severity"] == "critical"
+        assert listed_by_id[fa["id"]]["severity_source"] == "cvss"
+        assert listed_by_id[fb["id"]]["severity"] == "high"
+        assert listed_by_id[fb["id"]]["effective_severity"] == "high"
+        assert listed_by_id[fb["id"]]["severity_source"] == "scanner"
+
+        enrich_resp = client.post(f"/api/v1/findings/{fa['id']}/enrich")
+        assert enrich_resp.status_code == 200, enrich_resp.text
+        enriched_finding = enrich_resp.json()["finding"]
+        assert enriched_finding["severity"] == "high"
+        assert enriched_finding["effective_severity"] == "critical"
+        assert enriched_finding["severity_source"] == "cvss"
 
         scan_3_row = client.get(f"/api/v1/scans/{scan_3}").json()["scan"]
         assert scan_3_row["enrichment_status"] == "complete"
@@ -1124,3 +1147,26 @@ def test_multiscanner_historical_cve_merge_and_enrichment(
         re_body = re_enrich.json()
         assert re_body["enrichment_status"] == "complete"
         assert re_body["enriched_findings"] == 1
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        ({"severity": "high", "cvss": 9.8}, ("critical", "cvss")),
+        ({"severity": "high", "cvss": 9.0}, ("critical", "cvss")),
+        ({"severity": "high", "cvss": 8.9}, ("high", "scanner")),
+        ({"severity": "high", "cvss": 5.0}, ("high", "scanner")),
+        ({"severity": "medium", "cvss": None}, ("medium", "scanner")),
+        ({"severity": "low", "cvss": 4.0}, ("medium", "cvss")),
+        ({"severity": "info", "cvss": 0.0}, ("info", "scanner")),
+        ({"severity": "info", "cvss": 0.1}, ("low", "cvss")),
+        ({"severity": "medium", "cvss": "not-a-number"}, ("medium", "scanner")),
+        ({"severity": None, "cvss": 9.1}, ("critical", "cvss")),
+        ({"severity": "high", "cvss": None, "in_kev": True}, ("high", "scanner")),
+    ],
+)
+def test_derive_effective_severity_monotonic_rules(
+    row: dict[str, object],
+    expected: tuple[str, str],
+) -> None:
+    assert _derive_effective_severity(row) == expected
