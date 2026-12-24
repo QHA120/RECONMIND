@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 from reconmind.api import create_app
+from reconmind.enrichment.feeds import CveEnrichmentRecord, ThreatIntelFeedClient
 from reconmind.importers.normalize import compute_observation_hash
 from reconmind.importers.pipeline import _build_finding_index_entry, _match_incoming_finding
 from reconmind.sqlite_data_client import (
@@ -915,3 +918,209 @@ def test_legacy_sqlite_migration_backfills_observations_and_source_state(tmp_pat
     }
     assert repaired_rows["find-1"]["match_reason"] == "backfill"
     assert repaired_rows["find-2"]["match_reason"] == "exact_cve"
+
+
+def test_multiscanner_historical_cve_merge_and_enrichment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    fake_intel: dict[str, CveEnrichmentRecord] = {
+        "CVE-2024-1111": CveEnrichmentRecord(
+            cve_id="CVE-2024-1111",
+            cvss=7.5,
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+            in_kev=False,
+            epss=0.12,
+            epss_percentile=0.65,
+            description="Baseline TLS library flaw",
+            cwe_ids=["CWE-295"],
+            references_json=[],
+            fetched_at=now_iso,
+            from_cache=False,
+            feed_status="complete",
+        ),
+        "CVE-2024-2222": CveEnrichmentRecord(
+            cve_id="CVE-2024-2222",
+            cvss=6.5,
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
+            in_kev=False,
+            epss=0.05,
+            epss_percentile=0.40,
+            description="Related TLS metadata leak",
+            cwe_ids=["CWE-200"],
+            references_json=[],
+            fetched_at=now_iso,
+            from_cache=False,
+            feed_status="complete",
+        ),
+        "CVE-2024-9999": CveEnrichmentRecord(
+            cve_id="CVE-2024-9999",
+            cvss=9.8,
+            cvss_vector="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            in_kev=True,
+            kev_due_date="2025-01-15",
+            kev_ransomware_use="Known",
+            epss=0.92,
+            epss_percentile=0.99,
+            description="Critical KEV added by older historical scan",
+            cwe_ids=["CWE-89"],
+            references_json=[],
+            fetched_at=now_iso,
+            from_cache=False,
+            feed_status="complete",
+        ),
+    }
+
+    lookups: list[str] = []
+    orig_init = ThreatIntelFeedClient.__init__
+
+    def _fake_init(
+        self: ThreatIntelFeedClient,
+        *args: object,
+        **kwargs: object,
+    ) -> None:
+        orig_init(self, *args, **kwargs)
+        self.enabled = True
+
+    def _fake_lookup(self: ThreatIntelFeedClient, cve_id: str) -> CveEnrichmentRecord:
+        norm = cve_id.strip().upper()
+        lookups.append(norm)
+        assert norm in fake_intel, f"Unexpected CVE lookup: {norm}"
+        return fake_intel[norm]
+
+    monkeypatch.setenv("RECONMIND_ENRICHMENT_ENABLED", "true")
+    monkeypatch.delenv("NVD_API_KEY", raising=False)
+    monkeypatch.setattr(ThreatIntelFeedClient, "__init__", _fake_init)
+    monkeypatch.setattr(ThreatIntelFeedClient, "lookup_cve", _fake_lookup)
+
+    db_path = tmp_path / "reconmind.sqlite3"
+    app = create_app(database_path=db_path, web_dir=tmp_path, mode="local")
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        # 1. Newer Nessus scan creates baseline Finding A with CVE-2024-1111.
+        ts_newer = int(datetime(2025, 6, 15, 12, 0, tzinfo=timezone.utc).timestamp())
+        up1 = _upload(
+            client,
+            "nessus-newer.nessus",
+            _nessus_xml(
+                host_ip="192.0.2.10",
+                host_end_ts=ts_newer,
+                items=[
+                    {
+                        "plugin_id": "10001",
+                        "title": "TLS Library Flaw",
+                        "cves": ["CVE-2024-1111"],
+                        "cvss": 7.5,
+                        "sev": 3,
+                        "evidence": "Nessus newer baseline proof",
+                    }
+                ],
+            ),
+        )
+        scan_1 = up1["scan_id"]
+        assert "CVE-2024-1111" in lookups
+
+        # 2. Older OpenVAS scan merges exact CVE (Tier 2) and flags partial overlap (Tier 3).
+        _upload(
+            client,
+            "openvas-older.xml",
+            _openvas_xml(
+                scan_start="2024-06-01T12:00:00Z",
+                host_ip="192.0.2.10",
+                results=[
+                    {
+                        "oid": "1.3.6.1.4.1.25623.1.0.99999",
+                        "title": "Remote TLS Check",
+                        "cves": ["CVE-2024-1111"],
+                        "cvss": "8.8",
+                        "threat": "High",
+                        "desc": "OpenVAS exact-CVE proof",
+                    },
+                    {
+                        "oid": "1.3.6.1.4.1.25623.1.0.88888",
+                        "title": "Bundled TLS Advisories",
+                        "cves": ["CVE-2024-1111", "CVE-2024-2222"],
+                        "cvss": "7.0",
+                        "threat": "High",
+                        "desc": "OpenVAS partial-overlap proof",
+                    },
+                ],
+            ),
+        )
+
+        pre_rows = _list_findings(db_path)
+        assert len(pre_rows) == 2
+        finding_a_pre = next(r for r in pre_rows if "nessus" in r["source_tools"])
+        finding_b_pre = next(r for r in pre_rows if r["id"] != finding_a_pre["id"])
+        score_before = float(finding_a_pre["priority_score"] or 0.0)
+        assert finding_a_pre["source_tools"] == ["nessus", "openvas"]
+        assert finding_a_pre["observation_count"] == 2
+        assert finding_a_pre["last_scan_id"] == scan_1
+        assert finding_a_pre["in_kev"] is False
+        assert finding_a_pre["severity"] == "high"
+        assert finding_a_pre["possible_duplicate_ids"] == [finding_b_pre["id"]]
+        assert finding_b_pre["possible_duplicate_ids"] == [finding_a_pre["id"]]
+        assert finding_b_pre["source_tools"] == ["openvas"]
+        assert finding_b_pre["match_reason"] == "new"
+
+        # 3. Oldest Nessus scan (Tier 1a) adds CVE-2024-9999 without moving last_scan_id.
+        lookups_before_3 = len(lookups)
+        ts_oldest = int(datetime(2024, 3, 1, 12, 0, tzinfo=timezone.utc).timestamp())
+        up3 = _upload(
+            client,
+            "nessus-oldest-extra-cve.nessus",
+            _nessus_xml(
+                host_ip="192.0.2.10",
+                host_end_ts=ts_oldest,
+                items=[
+                    {
+                        "plugin_id": "10001",
+                        "title": "TLS Library Flaw",
+                        "cves": ["CVE-2024-1111", "CVE-2024-9999"],
+                        "cvss": 7.5,
+                        "sev": 3,
+                        "evidence": "Nessus oldest scan introducing CVE-2024-9999",
+                    }
+                ],
+            ),
+        )
+        scan_3 = up3["scan_id"]
+        assert "CVE-2024-9999" in lookups[lookups_before_3:]
+
+        detail_a = _get_detail(client, finding_a_pre["id"])
+        fa = detail_a["finding"]
+        assert fa["last_scan_id"] == scan_1
+        assert fa["source_tools"] == ["nessus", "openvas"]
+        assert fa["observation_count"] == 3
+        assert fa["cve_ids"] == ["CVE-2024-1111", "CVE-2024-9999"]
+        assert fa["cwe_ids"] == ["CWE-295", "CWE-89"]
+        assert fa["in_kev"] is True
+        assert fa["cvss"] == 9.8
+        assert fa["epss"] == 0.92
+        # Keep scanner-reported severity unchanged; risk signals update priority_score.
+        assert fa["severity"] == "high"
+        assert float(fa["priority_score"]) > score_before
+        assert {s["source_tool"]: s["state"] for s in detail_a["source_states"]} == {
+            "nessus": "open",
+            "openvas": "open",
+        }
+        assert sorted(o["match_reason"] for o in detail_a["observations"]) == [
+            "exact_cve_service",
+            "exact_same_scanner",
+            "new",
+        ]
+
+        detail_b = _get_detail(client, finding_b_pre["id"])
+        fb = detail_b["finding"]
+        assert fb["possible_duplicate_ids"] == [fa["id"]]
+        assert fa["possible_duplicate_ids"] == [fb["id"]]
+
+        scan_3_row = client.get(f"/api/v1/scans/{scan_3}").json()["scan"]
+        assert scan_3_row["enrichment_status"] == "complete"
+
+        re_enrich = client.post(f"/api/v1/scans/{scan_3}/enrich")
+        assert re_enrich.status_code == 200, re_enrich.text
+        re_body = re_enrich.json()
+        assert re_body["enrichment_status"] == "complete"
+        assert re_body["enriched_findings"] == 1
