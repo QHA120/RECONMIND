@@ -17,9 +17,12 @@ from reconmind.importers.nessus import import_nessus_root
 from reconmind.importers.nmap_xml import import_nmap_xml_root
 from reconmind.importers.normalize import (
     NormalizedAssetRef,
-    NormalizedFinding,
     ParsedScanArtifact,
-    compute_finding_fingerprint,
+    ScanCoverage,
+    compute_canonical_fingerprint,
+    compute_observation_hash,
+    normalize_cve_set,
+    parse_scan_timestamp,
 )
 from reconmind.importers.nuclei import import_nuclei_items
 from reconmind.importers.openvas import import_openvas_root
@@ -209,6 +212,14 @@ def run_import_pipeline(
 
     now_iso = datetime.now(timezone.utc).isoformat()
 
+    scan_tool = (parsed.source_tool or "unknown").strip().lower()
+    scan_observed_at = parse_scan_timestamp(parsed.scanned_at) or now_iso
+    scan_coverage = (
+        parsed.coverage
+        if parsed.coverage is not None
+        else ScanCoverage(scope="unknown", complete=False)
+    )
+
     # 4. Create scan + import job rows
     created_scans = data_client.org_request(
         "POST",
@@ -220,10 +231,11 @@ def run_import_pipeline(
             "source_tool": parsed.source_tool,
             "original_filename": original_filename[:260],
             "file_hash": file_hash,
-            "scanned_at": parsed.scanned_at or now_iso,
+            "scanned_at": scan_observed_at,
             "status": "processing",
             "finding_count": 0,
             "asset_count": 0,
+            "coverage": scan_coverage.to_dict(),
             "created_by": user_id,
         },
     )
@@ -414,7 +426,7 @@ def run_import_pipeline(
             _index_asset(updated_obj, assets_by_ip, assets_by_hostname)
             asset_record_by_id[aid] = updated_obj
 
-    # 6. Dedupe findings by deterministic fingerprint & diff against existing project findings
+    # 6. Load existing findings, observations, and per-scanner state for conservative matching
     existing_findings = data_client.org_request(
         "GET",
         "findings",
@@ -425,42 +437,135 @@ def run_import_pipeline(
             "project_id": f"eq.{project_id}",
         },
     )
-    findings_by_fp: dict[str, dict[str, Any]] = {
-        str(f["fingerprint"]): f for f in existing_findings
-    }
+    existing_observations = data_client.org_request(
+        "GET",
+        "finding_observations",
+        access_token=access_token,
+        params={
+            "select": "*",
+            "org_id": f"eq.{org_id}",
+            "project_id": f"eq.{project_id}",
+        },
+    )
+    existing_source_states = data_client.org_request(
+        "GET",
+        "finding_source_state",
+        access_token=access_token,
+        params={
+            "select": "*",
+            "org_id": f"eq.{org_id}",
+            "project_id": f"eq.{project_id}",
+        },
+    )
 
-    deduped_incoming: dict[str, tuple[NormalizedFinding, str]] = {}
+    obs_by_fid: dict[str, list[dict[str, Any]]] = {}
+    for obs in existing_observations:
+        obs_by_fid.setdefault(str(obs["finding_id"]), []).append(obs)
+
+    entries_by_id: dict[str, dict[str, Any]] = {}
+    entries_by_bucket: dict[tuple[str, str, int | None], list[dict[str, Any]]] = {}
+    used_fingerprints: set[str] = set()
+    for f_row in existing_findings:
+        fid = str(f_row["id"])
+        used_fingerprints.add(str(f_row.get("fingerprint") or ""))
+        entry = _build_finding_index_entry(f_row, obs_by_fid.get(fid, []))
+        entries_by_id[fid] = entry
+        entries_by_bucket.setdefault(entry["bucket"], []).append(entry)
+
+    state_by_fid_tool: dict[tuple[str, str], dict[str, Any]] = {}
+    states_by_fid: dict[str, list[dict[str, Any]]] = {}
+    for st in existing_source_states:
+        fid = str(st["finding_id"])
+        tool_key = str(st.get("source_tool") or "unknown").strip().lower()
+        state_by_fid_tool[(fid, tool_key)] = st
+        states_by_fid.setdefault(fid, []).append(st)
+
+    scan_ts_dt = _parse_ts_dt(scan_observed_at)
+    seen_scan_obs_hashes: set[str] = set()
+    seen_finding_ids: set[str] = set()
+    seen_meta_by_fid: dict[str, dict[str, Any]] = {}
+    touched_finding_ids: set[str] = set()
+    processed_obs_count = 0
+
     for finding in parsed.findings:
         ident = finding.asset.identity()
         aid = asset_id_by_identity.get(ident)
         if not aid:
             continue
-        fp = compute_finding_fingerprint(
-            org_id=org_id,
-            asset=finding.asset,
-            protocol=finding.protocol,
-            port=finding.port,
+
+        obs_tool = (finding.source_tool or scan_tool or "unknown").strip().lower()
+        proto, port_val = _norm_port_key(finding.protocol, finding.port)
+        rule_id = (finding.rule_id or "").strip()
+        loc = _norm_text(finding.location)
+        cve_set = _norm_id_set(finding.cve_ids)
+        cwe_set = _norm_id_set(finding.cwe_ids)
+        norm_title = _norm_text(finding.title)
+        obs_hash = compute_observation_hash(
+            source_tool=obs_tool,
+            asset_id=aid,
+            protocol=proto,
+            port=port_val,
+            rule_id=rule_id,
+            location=loc,
+            cve_ids=sorted(cve_set),
             title=finding.title,
-            cve_ids=finding.cve_ids,
+            evidence=finding.evidence,
         )
-        deduped_incoming.setdefault(fp, (finding, aid))
+        if obs_hash in seen_scan_obs_hashes:
+            continue
+        seen_scan_obs_hashes.add(obs_hash)
+        processed_obs_count += 1
 
-    seen_fps: set[str] = set()
-    for fp, (finding, aid) in deduped_incoming.items():
-        seen_fps.add(fp)
+        bucket_key = (aid, proto, port_val)
+        bucket = entries_by_bucket.setdefault(bucket_key, [])
+        matched_entry, match_reason, dup_ids = _match_incoming_finding(
+            bucket=bucket,
+            tool=obs_tool,
+            rule_id=rule_id,
+            loc=loc,
+            norm_title=norm_title,
+            cve_set=cve_set,
+            cwe_set=cwe_set,
+        )
         asset_obj = asset_record_by_id[aid]
-        score = compute_priority_score(
-            in_kev=False,
-            epss=0.0,
-            cvss=finding.cvss,
-            severity=finding.severity,
-            criticality=int(asset_obj.get("criticality", 3)),
-            exposure=str(asset_obj.get("exposure", "unknown")),
-            weights=score_weights,
-        )
 
-        prev = findings_by_fp.get(fp)
-        if prev is None:
+        if matched_entry is None:
+            fp = compute_canonical_fingerprint(
+                org_id=org_id,
+                asset_id=aid,
+                source_tool=obs_tool,
+                protocol=proto,
+                port=port_val,
+                rule_id=rule_id,
+                location=loc,
+                title=finding.title,
+                cve_ids=sorted(cve_set),
+            )
+            if fp in used_fingerprints:
+                fp = compute_canonical_fingerprint(
+                    org_id=org_id,
+                    asset_id=aid,
+                    source_tool=obs_tool,
+                    protocol=proto,
+                    port=port_val,
+                    rule_id=rule_id,
+                    location=loc,
+                    title=finding.title,
+                    cve_ids=sorted(cve_set),
+                    disambiguator=obs_hash[:16],
+                )
+            used_fingerprints.add(fp)
+
+            score = compute_priority_score(
+                in_kev=False,
+                epss=0.0,
+                cvss=finding.cvss,
+                severity=finding.severity,
+                criticality=int(asset_obj.get("criticality", 3)),
+                exposure=str(asset_obj.get("exposure", "unknown")),
+                weights=score_weights,
+            )
+            clean_dup_ids = _dedupe_ids(dup_ids)
             inserted_findings = data_client.org_request(
                 "POST",
                 "findings",
@@ -471,16 +576,19 @@ def run_import_pipeline(
                     "asset_id": aid,
                     "fingerprint": fp,
                     "title": finding.title[:500],
-                    "port": finding.port,
-                    "protocol": finding.protocol,
+                    "port": port_val,
+                    "protocol": proto,
                     "service": finding.service,
                     "product": finding.product,
                     "version": finding.version,
-                    "cve_ids": finding.cve_ids,
+                    "cve_ids": sorted(cve_set),
+                    "cwe_ids": sorted(cwe_set),
                     "cvss": finding.cvss,
                     "severity": finding.severity,
                     "evidence": finding.evidence,
                     "status": "open",
+                    "status_source": "auto",
+                    "status_updated_at": now_iso,
                     "first_scan_id": scan_id,
                     "last_scan_id": scan_id,
                     "priority_score": score,
@@ -489,95 +597,371 @@ def run_import_pipeline(
                     "epss_percentile": 0.0,
                     "techniques": [],
                     "category": finding.category,
-                    "source_tool": finding.source_tool,
+                    "source_tool": obs_tool,
+                    "source_tools": [obs_tool],
+                    "observation_count": 1,
+                    "match_reason": match_reason,
+                    "possible_duplicate_ids": clean_dup_ids,
                 },
             )
-            fid = str(inserted_findings[0]["id"])
-            events_to_insert.append(
-                {
-                    "org_id": org_id,
-                    "project_id": project_id,
-                    "asset_id": aid,
-                    "finding_id": fid,
-                    "type": "new",
-                    "scan_id": scan_id,
-                    "actor_id": user_id,
-                    "note": None,
-                }
-            )
+            f_row = inserted_findings[0]
+            fid = str(f_row["id"])
+            matched_entry = _build_finding_index_entry(f_row, [])
+            entries_by_id[fid] = matched_entry
+            bucket.append(matched_entry)
+            is_new_finding = True
+
+            for cand_id in clean_dup_ids:
+                cand_entry = entries_by_id.get(cand_id)
+                if cand_entry is None or cand_id == fid:
+                    continue
+                cand_dups = _append_unique_id(
+                    list(cand_entry["finding"].get("possible_duplicate_ids") or []),
+                    fid,
+                )
+                if cand_dups != list(cand_entry["finding"].get("possible_duplicate_ids") or []):
+                    cand_entry["finding"]["possible_duplicate_ids"] = cand_dups
+                    data_client.org_request(
+                        "PATCH",
+                        "findings",
+                        access_token=access_token,
+                        params={"id": f"eq.{cand_id}"},
+                        body={"possible_duplicate_ids": cand_dups, "updated_at": now_iso},
+                    )
         else:
-            fid = str(prev["id"])
-            prev_status = str(prev.get("status", "open"))
-            if prev_status in {"fixed", "not_seen"}:
-                next_status = "open"
-                event_type = "regressed"
-            elif prev_status in {"accepted_risk", "false_positive"}:
-                next_status = prev_status
-                event_type = "persisting"
-            else:
-                next_status = "open"
-                event_type = "persisting"
+            fid = str(matched_entry["finding"]["id"])
+            is_new_finding = False
 
-            data_client.org_request(
-                "PATCH",
-                "findings",
-                access_token=access_token,
-                params={"id": f"eq.{fid}"},
-                body={
-                    "status": next_status,
-                    "last_scan_id": scan_id,
-                    "priority_score": score,
-                    "evidence": finding.evidence,
-                    "updated_at": now_iso,
-                },
-            )
-            events_to_insert.append(
-                {
-                    "org_id": org_id,
-                    "project_id": project_id,
-                    "asset_id": aid,
-                    "finding_id": fid,
-                    "type": event_type,
-                    "scan_id": scan_id,
-                    "actor_id": user_id,
-                    "note": None,
-                }
-            )
-
-    # 7. Previous open findings not seen -> fixed (if asset scanned) else not_seen
-    for fp, prev in findings_by_fp.items():
-        if fp in seen_fps:
-            continue
-        if str(prev.get("status")) != "open":
-            continue
-        fid = str(prev["id"])
-        aid = str(prev["asset_id"])
-        if aid in scanned_asset_ids:
-            next_status = "fixed"
-            event_type = "fixed"
-        else:
-            next_status = "not_seen"
-            event_type = "not_seen"
-
-        data_client.org_request(
-            "PATCH",
-            "findings",
+        created_obs_rows = data_client.org_request(
+            "POST",
+            "finding_observations",
             access_token=access_token,
-            params={"id": f"eq.{fid}"},
-            body={"status": next_status, "updated_at": now_iso},
+            body={
+                "org_id": org_id,
+                "project_id": project_id,
+                "finding_id": fid,
+                "scan_id": scan_id,
+                "asset_id": aid,
+                "source_tool": obs_tool,
+                "rule_id": rule_id,
+                "location": loc,
+                "title": finding.title[:500],
+                "port": port_val,
+                "protocol": proto,
+                "service": finding.service,
+                "product": finding.product,
+                "version": finding.version,
+                "cve_ids": sorted(cve_set),
+                "cwe_ids": sorted(cwe_set),
+                "cvss": finding.cvss,
+                "severity": finding.severity,
+                "evidence": finding.evidence,
+                "match_reason": match_reason,
+                "observed_at": scan_observed_at,
+                "obs_hash": obs_hash,
+            },
         )
+        obs_row = created_obs_rows[0]
+        _record_obs_in_entry(matched_entry, obs_row)
+
+        seen_finding_ids.add(fid)
+        touched_finding_ids.add(fid)
+        meta = seen_meta_by_fid.setdefault(
+            fid,
+            {
+                "is_new": is_new_finding,
+                "tools": set(),
+                "match_reason": match_reason,
+            },
+        )
+        meta["tools"].add(obs_tool)
+
+    # Update per-scanner state for findings seen in this scan
+    for fid in seen_finding_ids:
+        entry = entries_by_id[fid]
+        f_row = entry["finding"]
+        aid = str(f_row["asset_id"])
+        meta = seen_meta_by_fid[fid]
+        is_new_finding = bool(meta["is_new"])
+        match_reason = str(meta["match_reason"])
+
+        for tool_key in sorted(meta["tools"]):
+            st_key = (fid, tool_key)
+            st_row = state_by_fid_tool.get(st_key)
+            if st_row is None:
+                inserted_st = data_client.org_request(
+                    "POST",
+                    "finding_source_state",
+                    access_token=access_token,
+                    body={
+                        "org_id": org_id,
+                        "project_id": project_id,
+                        "finding_id": fid,
+                        "source_tool": tool_key,
+                        "state": "open",
+                        "last_seen_scan_id": scan_id,
+                        "last_seen_at": scan_observed_at,
+                        "last_checked_scan_id": scan_id,
+                        "last_checked_at": scan_observed_at,
+                        "updated_at": now_iso,
+                    },
+                )
+                created_st = inserted_st[0]
+                state_by_fid_tool[st_key] = created_st
+                states_by_fid.setdefault(fid, []).append(created_st)
+                meta["saw_current"] = True
+                events_to_insert.append(
+                    {
+                        "org_id": org_id,
+                        "project_id": project_id,
+                        "asset_id": aid,
+                        "finding_id": fid,
+                        "type": "new" if is_new_finding else "persisting",
+                        "scan_id": scan_id,
+                        "actor_id": user_id,
+                        "note": f"Observed by {tool_key} ({match_reason})",
+                    }
+                )
+            else:
+                prev_checked_dt = _parse_ts_dt(st_row.get("last_checked_at"))
+                is_older = (
+                    prev_checked_dt is not None
+                    and scan_ts_dt is not None
+                    and scan_ts_dt < prev_checked_dt
+                )
+                if is_older:
+                    events_to_insert.append(
+                        {
+                            "org_id": org_id,
+                            "project_id": project_id,
+                            "asset_id": aid,
+                            "finding_id": fid,
+                            "type": "historical_observation",
+                            "scan_id": scan_id,
+                            "actor_id": user_id,
+                            "note": (
+                                f"Older {tool_key} observation imported; latest status preserved"
+                            ),
+                        }
+                    )
+                else:
+                    prev_src_state = str(st_row.get("state") or "open")
+                    meta["saw_current"] = True
+                    st_patch = {
+                        "state": "open",
+                        "last_seen_scan_id": scan_id,
+                        "last_seen_at": scan_observed_at,
+                        "last_checked_scan_id": scan_id,
+                        "last_checked_at": scan_observed_at,
+                        "updated_at": now_iso,
+                    }
+                    updated_st = data_client.org_request(
+                        "PATCH",
+                        "finding_source_state",
+                        access_token=access_token,
+                        params={"id": f"eq.{st_row['id']}"},
+                        body=st_patch,
+                    )
+                    new_st = updated_st[0] if updated_st else {**st_row, **st_patch}
+                    st_row.update(new_st)
+                    if prev_src_state in {"fixed", "not_seen"}:
+                        event_type = "regressed"
+                        note = f"Re-observed by {tool_key} after being {prev_src_state}"
+                    else:
+                        event_type = "persisting"
+                        note = f"Observed by {tool_key} ({match_reason})"
+                    events_to_insert.append(
+                        {
+                            "org_id": org_id,
+                            "project_id": project_id,
+                            "asset_id": aid,
+                            "finding_id": fid,
+                            "type": event_type,
+                            "scan_id": scan_id,
+                            "actor_id": user_id,
+                            "note": note,
+                        }
+                    )
+
+    # 7. Coverage-aware, same-scanner auto-resolution (never cross-scanner or out-of-order)
+    for (fid, tool_key), st_row in list(state_by_fid_tool.items()):
+        if tool_key != scan_tool:
+            continue
+        if fid in seen_finding_ids:
+            continue
+        if str(st_row.get("state") or "open") != "open":
+            continue
+
+        prev_checked_dt = _parse_ts_dt(st_row.get("last_checked_at"))
+        if prev_checked_dt is not None and scan_ts_dt is not None and scan_ts_dt < prev_checked_dt:
+            continue
+
+        entry = entries_by_id.get(fid)
+        if entry is None:
+            continue
+        f_row = entry["finding"]
+        aid = str(f_row["asset_id"])
+        host_keys = _asset_host_keys(asset_record_by_id.get(aid))
+        tool_obs = [
+            o
+            for o in entry["obs"]
+            if str(o.get("source_tool") or "unknown").strip().lower() == scan_tool
+        ]
+        if not tool_obs:
+            continue
+        is_covered = all(
+            scan_coverage.covers_finding(
+                host_keys=host_keys,
+                protocol=str(o.get("protocol") or "tcp"),
+                port=o.get("port"),
+                location=str(o.get("location") or ""),
+            )
+            for o in tool_obs
+        )
+        if not is_covered:
+            continue
+
+        st_patch = {
+            "state": "fixed",
+            "last_checked_scan_id": scan_id,
+            "last_checked_at": scan_observed_at,
+            "updated_at": now_iso,
+        }
+        updated_st = data_client.org_request(
+            "PATCH",
+            "finding_source_state",
+            access_token=access_token,
+            params={"id": f"eq.{st_row['id']}"},
+            body=st_patch,
+        )
+        new_st = updated_st[0] if updated_st else {**st_row, **st_patch}
+        st_row.update(new_st)
+        touched_finding_ids.add(fid)
         events_to_insert.append(
             {
                 "org_id": org_id,
                 "project_id": project_id,
                 "asset_id": aid,
                 "finding_id": fid,
-                "type": event_type,
+                "type": "fixed",
                 "scan_id": scan_id,
                 "actor_id": user_id,
-                "note": None,
+                "note": f"Not reported in covering {scan_tool} scan",
             }
         )
+
+    # Recompute deterministic rollup summary onto canonical v1_findings rows
+    for fid in touched_finding_ids:
+        entry = entries_by_id[fid]
+        f_row = entry["finding"]
+        aid = str(f_row["asset_id"])
+        asset_obj = asset_record_by_id.get(aid) or {}
+        all_obs_sorted = sorted(entry["obs"], key=_obs_sort_key, reverse=True)
+        if not all_obs_sorted:
+            continue
+        newest_obs = all_obs_sorted[0]
+        source_tools = sorted(
+            {
+                str(o.get("source_tool") or "unknown").strip().lower()
+                for o in all_obs_sorted
+            }
+        )
+        merged_cves = sorted(
+            {
+                str(c).strip().upper()
+                for o in all_obs_sorted
+                for c in (o.get("cve_ids") or [])
+                if str(c).strip()
+            }
+        )
+        merged_cwes = sorted(
+            {
+                str(c).strip().upper()
+                for c in list(f_row.get("cwe_ids") or [])
+                + [c for o in all_obs_sorted for c in (o.get("cwe_ids") or [])]
+                if str(c).strip()
+            }
+        )
+        cvss_vals = [float(o["cvss"]) for o in all_obs_sorted if o.get("cvss") is not None]
+        if f_row.get("enriched_at") and f_row.get("cvss") is not None:
+            cvss_vals.append(float(f_row["cvss"]))
+        best_cvss = max(cvss_vals) if cvss_vals else None
+        best_severity = max(
+            (str(o.get("severity") or "info").lower() for o in all_obs_sorted),
+            key=lambda s: _SEVERITY_RANK.get(s, 0),
+            default="info",
+        )
+        score = compute_priority_score(
+            in_kev=bool(f_row.get("in_kev", False)),
+            epss=float(f_row.get("epss") or 0.0),
+            cvss=best_cvss,
+            severity=best_severity,
+            criticality=int(asset_obj.get("criticality", 3)),
+            exposure=str(asset_obj.get("exposure", "unknown")),
+            weights=score_weights,
+        )
+
+        prev_status = str(f_row.get("status") or "open")
+        status_source = str(f_row.get("status_source") or "auto")
+        status_updated_dt = _parse_ts_dt(f_row.get("status_updated_at"))
+        meta = seen_meta_by_fid.get(fid) or {}
+        saw_current = bool(meta.get("saw_current", False))
+
+        next_status = prev_status
+        next_status_source = status_source
+        next_status_updated_at = f_row.get("status_updated_at")
+
+        if prev_status in {"accepted_risk", "false_positive"}:
+            pass
+        elif prev_status == "fixed" and status_source == "manual":
+            if (
+                saw_current
+                and status_updated_dt is not None
+                and scan_ts_dt is not None
+                and scan_ts_dt > status_updated_dt
+            ):
+                next_status = "open"
+                next_status_source = "auto"
+                next_status_updated_at = now_iso
+        else:
+            fid_states = states_by_fid.get(fid, [])
+            if any(str(s.get("state") or "open") == "open" for s in fid_states):
+                rollup_status = "open"
+            elif fid_states:
+                rollup_status = "fixed"
+            else:
+                rollup_status = prev_status
+            if rollup_status != prev_status:
+                next_status = rollup_status
+                next_status_source = "auto"
+                next_status_updated_at = now_iso
+
+        rollup_patch: dict[str, Any] = {
+            "source_tools": source_tools,
+            "observation_count": len(all_obs_sorted),
+            "cve_ids": merged_cves,
+            "cwe_ids": merged_cwes,
+            "cvss": best_cvss,
+            "severity": best_severity,
+            "evidence": str(newest_obs.get("evidence") or ""),
+            "last_scan_id": str(newest_obs.get("scan_id") or f_row.get("last_scan_id")),
+            "priority_score": score,
+            "status": next_status,
+            "status_source": next_status_source,
+            "status_updated_at": next_status_updated_at,
+            "updated_at": now_iso,
+        }
+        updated_rows = data_client.org_request(
+            "PATCH",
+            "findings",
+            access_token=access_token,
+            params={"id": f"eq.{fid}"},
+            body=rollup_patch,
+        )
+        if updated_rows:
+            entry["finding"].update(updated_rows[0])
+        else:
+            entry["finding"].update(rollup_patch)
 
     for event in events_to_insert:
         data_client.org_request(
@@ -596,7 +980,7 @@ def run_import_pipeline(
     )
 
     # 8. Finalize scan, job, and usage counter
-    finding_total = len(deduped_incoming)
+    finding_total = processed_obs_count
     asset_total = len(scanned_asset_ids)
 
     updated_scans = data_client.org_request(
@@ -662,6 +1046,198 @@ def run_import_pipeline(
 
     return ImportPipelineResult(scan=final_scan, job=final_job, duplicate=False)
 
+
+
+_SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+
+
+def _parse_ts_dt(raw: Any) -> datetime | None:
+    if not raw:
+        return None
+    normalized = parse_scan_timestamp(str(raw))
+    if not normalized:
+        return None
+    try:
+        return datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+
+
+def _obs_sort_key(obs: dict[str, Any]) -> tuple[float, float, str]:
+    obs_dt = _parse_ts_dt(obs.get("observed_at"))
+    created_dt = _parse_ts_dt(obs.get("created_at"))
+    return (
+        obs_dt.timestamp() if obs_dt else 0.0,
+        created_dt.timestamp() if created_dt else 0.0,
+        str(obs.get("id") or ""),
+    )
+
+
+def _norm_port_key(protocol: Any, port: Any) -> tuple[str, int | None]:
+    proto = str(protocol or "tcp").strip().lower()
+    if port is None or isinstance(port, bool):
+        return proto, None
+    return proto, int(port)
+
+
+def _norm_text(raw: Any) -> str:
+    return " ".join(str(raw or "").strip().lower().split())
+
+
+def _norm_id_set(values: Any) -> frozenset[str]:
+    if not isinstance(values, (list, tuple, set, frozenset)):
+        return frozenset()
+    return frozenset(normalize_cve_set([str(v) for v in values]))
+
+
+def _dedupe_ids(ids: list[str], limit: int = 25) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in ids:
+        item = str(raw).strip()
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+            if len(out) >= limit:
+                break
+    return out
+
+
+def _append_unique_id(existing: list[str], new_id: str, limit: int = 25) -> list[str]:
+    return _dedupe_ids([str(x) for x in existing] + [new_id], limit=limit)
+
+
+def _asset_host_keys(asset_obj: dict[str, Any] | None) -> set[str]:
+    keys: set[str] = set()
+    if not asset_obj:
+        return keys
+    for field_name in ("ip", "hostname"):
+        val = asset_obj.get(field_name)
+        if isinstance(val, str) and val.strip():
+            keys.add(val.strip().lower())
+    return keys
+
+
+def _build_finding_index_entry(
+    finding_row: dict[str, Any],
+    obs_rows: list[dict[str, Any]],
+) -> dict[str, Any]:
+    proto, port_val = _norm_port_key(finding_row.get("protocol"), finding_row.get("port"))
+    entry: dict[str, Any] = {
+        "finding": dict(finding_row),
+        "bucket": (str(finding_row["asset_id"]), proto, port_val),
+        "obs": [],
+        "tool_rule_loc": set(),
+        "tool_loc_title_cves": set(),
+        "obs_cve_sets": set(),
+        "all_cves": set(_norm_id_set(finding_row.get("cve_ids"))),
+        "all_cwes": set(_norm_id_set(finding_row.get("cwe_ids"))),
+        "locations": set(),
+        "titles": set(),
+    }
+    if finding_row.get("title"):
+        entry["titles"].add(_norm_text(finding_row.get("title")))
+    for obs in obs_rows:
+        _record_obs_in_entry(entry, obs)
+    if not entry["locations"]:
+        entry["locations"].add("")
+    if not entry["obs_cve_sets"] and entry["all_cves"]:
+        entry["obs_cve_sets"].add(frozenset(entry["all_cves"]))
+    return entry
+
+
+def _record_obs_in_entry(entry: dict[str, Any], obs: dict[str, Any]) -> None:
+    entry["obs"].append(obs)
+    obs_tool = str(obs.get("source_tool") or "unknown").strip().lower()
+    obs_rule = str(obs.get("rule_id") or "").strip()
+    obs_loc = _norm_text(obs.get("location"))
+    obs_title = _norm_text(obs.get("title"))
+    obs_cves = _norm_id_set(obs.get("cve_ids"))
+    obs_cwes = _norm_id_set(obs.get("cwe_ids"))
+    if obs_rule:
+        entry["tool_rule_loc"].add((obs_tool, obs_rule, obs_loc))
+    else:
+        entry["tool_loc_title_cves"].add((obs_tool, obs_loc, obs_title, obs_cves))
+    if obs_cves:
+        entry["obs_cve_sets"].add(obs_cves)
+        entry["all_cves"].update(obs_cves)
+    if obs_cwes:
+        entry["all_cwes"].update(obs_cwes)
+    entry["locations"].add(obs_loc)
+    if obs_title:
+        entry["titles"].add(obs_title)
+
+
+def _loc_compatible(cand_locs: set[str], inc_loc: str) -> bool:
+    if not inc_loc:
+        return cand_locs <= {""}
+    return inc_loc in cand_locs
+
+
+def _match_incoming_finding(
+    *,
+    bucket: list[dict[str, Any]],
+    tool: str,
+    rule_id: str,
+    loc: str,
+    norm_title: str,
+    cve_set: frozenset[str],
+    cwe_set: frozenset[str],
+) -> tuple[dict[str, Any] | None, str, list[str]]:
+    # Tier 1a: Exact same scanner + rule_id + location
+    if rule_id:
+        t1 = [e for e in bucket if (tool, rule_id, loc) in e["tool_rule_loc"]]
+        if len(t1) == 1:
+            return t1[0], "exact_same_scanner", []
+        if len(t1) > 1:
+            return None, "ambiguous_new", [str(e["finding"]["id"]) for e in t1]
+
+        # Safe bridge for legacy backfilled rows whose rule_id was unknown before upgrade
+        t1_bf = [
+            e
+            for e in bucket
+            if any(
+                str(o.get("match_reason") or "") == "backfill"
+                and not str(o.get("rule_id") or "").strip()
+                and str(o.get("source_tool") or "").strip().lower() == tool
+                and _norm_text(o.get("location")) == loc
+                and _norm_text(o.get("title")) == norm_title
+                and _norm_id_set(o.get("cve_ids")) == cve_set
+                for o in e["obs"]
+            )
+        ]
+        if len(t1_bf) == 1:
+            return t1_bf[0], "exact_same_scanner_backfill", []
+    else:
+        # Tier 1b: Rule-less same-scanner exact match
+        t1b = [e for e in bucket if (tool, loc, norm_title, cve_set) in e["tool_loc_title_cves"]]
+        if len(t1b) == 1:
+            return t1b[0], "exact_same_scanner", []
+        if len(t1b) > 1:
+            return None, "ambiguous_new", [str(e["finding"]["id"]) for e in t1b]
+
+    # Tier 2: High-confidence exact CVE / exact CVE-set match with compatible location
+    if cve_set:
+        t2 = [
+            e
+            for e in bucket
+            if _loc_compatible(e["locations"], loc) and cve_set in e["obs_cve_sets"]
+        ]
+        if len(t2) == 1:
+            reason = "exact_cve_service" if len(cve_set) == 1 else "exact_cve_set_service"
+            return t2[0], reason, []
+        if len(t2) > 1:
+            return None, "ambiguous_new", [str(e["finding"]["id"]) for e in t2]
+
+    # Tier 3: Never auto-merge uncertain matches; flag as possible duplicates
+    dup_ids: list[str] = []
+    for e in bucket:
+        cve_overlap = bool(cve_set and (cve_set & e["all_cves"]))
+        cwe_same_loc = bool(cwe_set and loc in e["locations"] and (cwe_set & e["all_cwes"]))
+        title_same_loc = bool(norm_title and loc in e["locations"] and norm_title in e["titles"])
+        if cve_overlap or cwe_same_loc or title_same_loc:
+            dup_ids.append(str(e["finding"]["id"]))
+    return None, "new", _dedupe_ids(dup_ids)
 
 def _synthetic_host_record(asset: NormalizedAssetRef):
     from reconmind.importers.normalize import NormalizedHostRecord
