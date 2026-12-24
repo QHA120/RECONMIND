@@ -843,11 +843,30 @@ class SQLiteDataClient:
             conn.execute(
                 """
                 UPDATE v1_findings
-                SET source_tools = ?, observation_count = 1
+                SET source_tools = ?,
+                    observation_count = 1,
+                    match_reason = CASE
+                        WHEN COALESCE(match_reason, '') = '' THEN 'backfill'
+                        ELSE match_reason
+                    END
                 WHERE id = ? AND observation_count = 0
                 """,
                 (json.dumps([tool]), fid),
             )
+
+        # Align already-migrated findings whose backfill observation is recorded.
+        conn.execute(
+            """
+            UPDATE v1_findings
+            SET match_reason = 'backfill'
+            WHERE COALESCE(match_reason, '') = ''
+              AND EXISTS (
+                  SELECT 1 FROM v1_finding_observations o
+                  WHERE o.finding_id = v1_findings.id
+                    AND o.match_reason = 'backfill'
+              )
+            """
+        )
 
     def _ensure_schema(self) -> None:
         if self._initialized and self.database_path.is_file():
